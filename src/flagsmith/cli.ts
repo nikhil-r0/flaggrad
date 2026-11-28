@@ -1,54 +1,131 @@
 import type { FlagsmithClient } from "../types.js";
-import type { RunnerOptions } from "./runner.js";
+import {
+  assertCliVersionSupported,
+  FlagsmithAdapterError,
+  redactSecrets,
+  runFlagsmithCli,
+  validateApiPath,
+  validateFeatureName,
+  type RunnerOptions,
+} from "./runner.js";
 
 export class FlagsmithCli implements FlagsmithClient {
+  private versionChecked = false;
+
   constructor(private readonly options: RunnerOptions = {}) {}
 
   getOptions(): RunnerOptions {
     return this.options;
   }
 
+  private parseJson(stdout: string, context: string): unknown {
+    try {
+      return JSON.parse(stdout);
+    } catch {
+      const safe = redactSecrets(
+        stdout.slice(0, 200),
+        this.options.apiKey ? [this.options.apiKey] : [],
+      );
+      throw new FlagsmithAdapterError(
+        "BAD_OUTPUT",
+        `Invalid JSON from Flagsmith CLI (${context}): ${safe}`,
+      );
+    }
+  }
+
+  private async ensureVersion(): Promise<void> {
+    if (this.versionChecked) return;
+    await this.getCliVersion();
+    this.versionChecked = true;
+  }
+
   async getCliVersion(): Promise<string> {
-    throw new Error("Not implemented: FlagsmithCli.getCliVersion");
+    const out = await runFlagsmithCli(["--version"], this.options);
+    assertCliVersionSupported(out);
+    return out.trim();
   }
 
-  async getFeature(_name: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getFeature");
+  async getFeature(name: string): Promise<unknown> {
+    validateFeatureName(name);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["feature", "get", name, "--json"], this.options);
+    return this.parseJson(out, "feature get");
   }
 
-  async listFeatures(_opts?: { includeArchived?: boolean }): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.listFeatures");
+  async listFeatures(opts?: { includeArchived?: boolean }): Promise<unknown> {
+    await this.ensureVersion();
+    const args = ["feature", "list"];
+    if (opts?.includeArchived) args.push("--include-archived");
+    args.push("--json");
+    const out = await runFlagsmithCli(args, this.options);
+    return this.parseJson(out, "feature list");
   }
 
-  async getProjectFeature(_projectId: string, _featureId: number): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getProjectFeature");
+  async getProjectFeature(projectId: string, featureId: number): Promise<unknown> {
+    const apiPath = `api/v1/projects/${encodeURIComponent(projectId)}/features/${featureId}/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "project feature");
   }
 
-  async listProjectTags(_projectId: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.listProjectTags");
+  async listProjectTags(projectId: string): Promise<unknown> {
+    const apiPath = `api/v1/projects/${encodeURIComponent(projectId)}/tags/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "project tags");
   }
 
-  async getFlagInEnvironment(_feature: string, _envKey: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getFlagInEnvironment");
+  async getFlagInEnvironment(feature: string, envKey: string): Promise<unknown> {
+    validateFeatureName(feature);
+    validateApiPath(envKey);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(
+      ["flag", "get", feature, "-e", envKey, "--json"],
+      this.options,
+    );
+    return this.parseJson(out, "flag get");
   }
 
-  async getExperiment(_envKey: string, _experimentId: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getExperiment");
+  async getExperiment(envKey: string, experimentId: string): Promise<unknown> {
+    const apiPath = `api/v1/environments/${encodeURIComponent(envKey)}/experiments/${encodeURIComponent(experimentId)}/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "experiment get");
   }
 
-  async getExperimentResults(_envKey: string, _experimentId: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getExperimentResults");
+  async getExperimentResults(envKey: string, experimentId: string): Promise<unknown> {
+    const apiPath = `api/v1/environments/${encodeURIComponent(envKey)}/experiments/${encodeURIComponent(experimentId)}/results/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "experiment results");
   }
 
-  async getFeatureDependents(_envKey: string, _featureId: number): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getFeatureDependents");
+  async getFeatureDependents(envKey: string, featureId: number): Promise<unknown> {
+    const apiPath = `api/v1/environments/${encodeURIComponent(envKey)}/features/${featureId}/dependents/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "feature dependents");
   }
 
-  async getFeatureHealthEvents(_projectId: string): Promise<unknown> {
-    throw new Error("Not implemented: FlagsmithCli.getFeatureHealthEvents");
+  async getFeatureHealthEvents(projectId: string): Promise<unknown> {
+    const apiPath = `api/v1/projects/${encodeURIComponent(projectId)}/feature-health/events/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "feature health events");
   }
 
-  async archiveFeature(_name: string): Promise<void> {
-    throw new Error("Not implemented: FlagsmithCli.archiveFeature");
+  async archiveFeature(name: string): Promise<void> {
+    validateFeatureName(name);
+    await this.ensureVersion();
+    await runFlagsmithCli(
+      ["feature", "update", name, "--archive", "--yes"],
+      this.options,
+    );
   }
 }

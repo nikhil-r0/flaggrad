@@ -141,12 +141,13 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(cli.mutatingCalls).toHaveLength(1);
   });
 
-  it("CLI-1, CLI-2, CLI-5: usage errors exit 2 with --json envelope error.code and error.message", async () => {
+  it("CLI-1, CLI-2, CLI-5: usage errors exit 2, stale plan exits 12, invalid approval exits 14 with --json error envelope", async () => {
     const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
     repos.push(repo);
+    const cli = new FakeFlagsmithCli();
 
     const usage = await runCliCommand(["graduate", "--unknown-flag", "--json"], {
-      flagsmith: new FakeFlagsmithCli(),
+      flagsmith: cli,
       repo: new GitRepo(repo.dir),
     });
     expect(usage.exitCode).toBe(2);
@@ -154,6 +155,45 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(usage.command).toBe("graduate");
     expect(usage.error?.code).toBeDefined();
     expect(usage.error?.message).toBeDefined();
+
+    // Build a valid plan first, then test exit 14 (invalid approval) and exit 12 (dirty repo / stale plan)
+    const outPath = path.join(repo.dir, "graduation-plan.json");
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--ack",
+        "SRM_UNKNOWN,ENV_DISAGREEMENT",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(0);
+
+    const badApprove = await runCliCommand(
+      ["plan", "apply", outPath, "--approve", "000000000000", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(badApprove.exitCode).toBe(14);
+    expect(badApprove.ok).toBe(false);
+    expect(badApprove.error?.code).toBe("APPROVAL_MISMATCH");
+
+    repo.writeFile("src/dirty.ts", "// dirty");
+    const stale = await runCliCommand(
+      ["plan", "apply", outPath, "--approve", grad.plan?.token ?? "", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(stale.exitCode).toBe(12);
+    expect(stale.ok).toBe(false);
+    expect(stale.error?.code).toBe("REPO_DIRTY");
   });
 
   it("CLI-3 & CLI-4: --dry-run and default read-only commands write zero files and make zero mutating calls", async () => {

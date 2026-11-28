@@ -10,6 +10,7 @@ import {
 } from "../src/flagsmith/normalizers.js";
 import {
   assertCliVersionSupported,
+  FlagsmithAdapterError,
   mapCliFailure,
   redactSecrets,
   resolveCredentialEnvVar,
@@ -48,9 +49,14 @@ describe("Flagsmith Adapter, Normalizers & Security (ADP-*, SEC-*)", () => {
     expect(mapCliFailure("401 Unauthorized", 1).code).toBe("AUTH");
     expect(mapCliFailure("429 Too Many Requests", 1).code).toBe("RATE_LIMITED");
     expect(mapCliFailure("", null, "ETIMEDOUT").code).toBe("TIMEOUT");
-    expect(() => assertCliVersionSupported("flagsmith version v1.9.0")).toThrow(
-      /CLI_TOO_OLD|below 2/i,
-    );
+    let oldCliErr: unknown;
+    try {
+      assertCliVersionSupported("flagsmith version v1.9.0");
+    } catch (e) {
+      oldCliErr = e;
+    }
+    expect(oldCliErr).toBeInstanceOf(FlagsmithAdapterError);
+    expect((oldCliErr as FlagsmithAdapterError).code).toBe("CLI_TOO_OLD");
     expect(() => assertCliVersionSupported("flagsmith version v2.0.0")).not.toThrow();
   });
 

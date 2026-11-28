@@ -253,44 +253,30 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
   });
 
   it("PLN-9: multi-file atomic write rolls back file #1 byte-for-byte if file #2 write fails", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
     const orig1 = "export const one = 1;\n";
-    const orig2 = "export const two = 2;\n";
     const repo = createTempRepo({
       "src/one.ts": orig1,
-      "src/two.ts": orig2,
     });
     repos.push(repo);
 
-    const gitRepo = new GitRepo(repo.dir);
-    // Simulate a failure during multi-file write by making src/two.ts read-only or targeting an invalid dir
-    const failingGateway: RepoGateway = {
-      getHeadCommit: () => gitRepo.getHeadCommit(),
-      isDirty: () => gitRepo.isDirty(),
-      listWorkingTreeFiles: () => gitRepo.listWorkingTreeFiles(),
-      listRefFiles: (ref) => gitRepo.listRefFiles(ref),
-      readFile: (p) => gitRepo.readFile(p),
-      writeFilesAtomic: (writes) =>
-        gitRepo.writeFilesAtomic(
-          writes.map((w, idx) =>
-            idx === 1 ? { path: "\0invalid", content: w.content } : w,
-          ),
-        ),
-    };
+    // Create a directory at src/two-dir so writing file #1 succeeds and renaming onto file #2 fails (EISDIR)
+    fs.mkdirSync(path.join(repo.dir, "src/two-dir"), { recursive: true });
 
+    const gitRepo = new GitRepo(repo.dir);
     let caught: unknown;
     try {
-      await failingGateway.writeFilesAtomic([
+      await gitRepo.writeFilesAtomic([
         { path: "src/one.ts", content: "export const one = 999;\n" },
-        { path: "src/two.ts", content: "export const two = 999;\n" },
+        { path: "src/two-dir", content: "export const two = 999;\n" },
       ]);
     } catch (e) {
       caught = e;
     }
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).not.toContain("Not implemented");
-    // Also verify file #1 was actually written (or attempted) and rolled back rather than never executed
     expect(repo.readFile("src/one.ts")).toBe(orig1);
-    expect(repo.readFile("src/two.ts")).toBe(orig2);
   });
 
   it("PLN-10: verifyAndApplyPlan never invokes any mutating Flagsmith endpoint", async () => {
