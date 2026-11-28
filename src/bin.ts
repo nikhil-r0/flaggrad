@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { FlagsmithCli } from "./flagsmith/cli.js";
 import { redactSecrets, resolveCredentialEnvVar } from "./flagsmith/runner.js";
@@ -69,7 +70,8 @@ export async function runBin(
 }
 
 const isDirectRun =
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 if (isDirectRun) {
   runBin();
 }
