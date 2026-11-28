@@ -72,6 +72,16 @@ export function renderPlanHtmlReport(options: RenderReportOptions): string {
       ? "<li>None detected.</li>"
       : plan.affectedTests.map((t) => `<li><code>${escapeHtml(t)}</code></li>`).join("\n");
 
+  const conversionItems =
+    !plan.conversionEvents || plan.conversionEvents.length === 0
+      ? "<li>None detected.</li>"
+      : plan.conversionEvents
+          .map(
+            (c) =>
+              `<li><code>${escapeHtml(c.eventName ?? "<dynamic>")}</code> via <code>${escapeHtml(c.method)}</code> in <code>${escapeHtml(c.file)}:${c.line}</code></li>`,
+          )
+          .join("\n");
+
   const diffs =
     options.diffs ??
     plan.files.map((f) => ({ path: f.path, before: null as string | null, after: f.after }));
@@ -137,6 +147,10 @@ ${beforeNote}
 <section>
   <h2>Affected Tests (Unmodified)</h2>
   <ul>${testItems}</ul>
+</section>
+<section>
+  <h2>Conversion Tracking Calls (Preserved Untouched)</h2>
+  <ul>${conversionItems}</ul>
 </section>
 <section>
   <h2>Planned File Changes</h2>

@@ -77,5 +77,34 @@ describe("FlagGrad Doctor (DOC-*)", () => {
   });
 
   it.todo("DOC-4 [P1]: warns when CLI or Flagsmith versions differ from tested table");
-  it.todo("DOC-5 [P1]: reports whether Experimentation has a warehouse connection");
+  it("DOC-5: reports whether Experimentation has a warehouse connection via warehouse-connections endpoint", async () => {
+    const repo = createTempRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+
+    const emptyWhCli = new FakeFlagsmithCli({
+      warehouseConnections: { count: 0, results: [] },
+    });
+    const resEmpty = await runCliCommand(
+      ["doctor", "--environment", "Production", "--json"],
+      { flagsmith: emptyWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(resEmpty.exitCode).toBe(0);
+    const emptyCheck = resEmpty.checks?.find(
+      (c) => c.id === "experimentation.warehouse",
+    );
+    expect(emptyCheck?.status).toBe("warn");
+
+    const configuredWhCli = new FakeFlagsmithCli({
+      warehouseConnections: { count: 1, results: [{ id: 1, type: "flagsmith_database" }] },
+    });
+    const resPass = await runCliCommand(
+      ["doctor", "--environment", "Production", "--json"],
+      { flagsmith: configuredWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    const passCheck = resPass.checks?.find(
+      (c) => c.id === "experimentation.warehouse",
+    );
+    expect(passCheck?.status).toBe("pass");
+    expect(configuredWhCli.mutatingCalls).toHaveLength(0);
+  });
 });

@@ -159,7 +159,9 @@ export type HealthEvidence = "healthy" | "unhealthy" | "not_checked";
 export type SupportedRefKind =
   | "boolean_if"
   | "boolean_ternary"
-  | "variant_ternary";
+  | "variant_ternary"
+  | "exposure_tracking"
+  | "experiment_binding";
 
 export interface SupportedReference {
   file: string;
@@ -170,6 +172,15 @@ export interface SupportedReference {
   end: number;
   comparedLiteral?: string;
   operator?: "===" | "!==";
+  comparedTarget?: "value" | "variant";
+  bindingId?: string;
+}
+
+export interface ConversionEventReference {
+  eventName: string | null;
+  file: string;
+  line: number;
+  method: string;
 }
 
 export type UncertainReason =
@@ -217,6 +228,7 @@ export interface ScanResult {
   repoDynamicFindings: Extract<ScanFinding, { scope: "repository" }>[];
   testRefs: Array<SupportedReference | Extract<ScanFinding, { scope: "flag" }>>;
   textMentions: TextMention[];
+  conversionRefs: ConversionEventReference[];
 }
 
 export interface CodeEvidence {
@@ -301,6 +313,7 @@ export interface GraduationPlan {
   repo: { commit: string; dirty: boolean };
   files: PlanFileEntry[];
   affectedTests: string[];
+  conversionEvents?: ConversionEventReference[];
   createdAt: string;
   expiresAt: string;
   planHash: string;
@@ -371,6 +384,7 @@ export interface CliEnvelope {
     expiresAt: string;
     files: string[];
     affectedTests: string[];
+    conversionEvents?: ConversionEventReference[];
     diff?: string[];
   };
   experiment?: unknown;

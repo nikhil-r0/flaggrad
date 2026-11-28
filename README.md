@@ -108,10 +108,12 @@ flaggrad plan report graduation-plan.json --html graduation-report.html --json
 # 6. Apply plan atomically AND verify with project tests (auto-restores all files on failure)
 flaggrad plan apply graduation-plan.json --approve "<12-char-token>" --verify "npm test" --json
 
-# 7. Commit, deploy, verify zero references at ref, and archive after deployment attestation
+# 7. Commit, deploy, verify zero references at ref, and archive (reversible step before deletion)
 flaggrad archive checkout_v3 --ref main --dry-run --json
 flaggrad archive checkout_v3 --ref main --confirm-deployed --json
 ```
+
+> **Archive vs. Delete:** Following Flagsmith's safety lifecycle, `flaggrad archive` only archives the feature in Flagsmith after verifying zero remaining code references at `--ref` and explicit `--confirm-deployed` attestation — leaving permanent deletion as a reversible follow-up decision in Flagsmith.
 
 Run clean-checkout quickstart self-check:
 
@@ -130,6 +132,7 @@ FlagGrad uses the TypeScript compiler AST (`typescript`) for `.ts`, `.tsx`, `.js
 | `boolean_if` | `if (client.hasFeature("flag")) { ... } [else ...]` and `if (client.isFeatureEnabled("flag")) { ... } [else ...]` | Negated conditions (`!hasFeature("flag")`, flagged `negated_condition`), compound `&&`/`||` (`compound_condition`), bare assignments (`unsupported_condition_shape`), early returns without `else` (`early_return_form`), aliased/dynamic keys -> left untouched |
 | `boolean_ternary` | `client.hasFeature("flag") ? A : B` and `client.isFeatureEnabled("flag") ? A : B`, plus JSX `{cond ? <A /> : <B />}` container unwrapping | Dynamic keys (`hasFeature(varName)`), custom methods not configured via options, or compound conditions -> flagged `uncertain` |
 | `variant_ternary` | `client.getValue("flag") === "winnerValue" ? A : B` (strict `===` / `!==` only) and `getFeatureValue(...)`; compares literals against variation served `value` (`WIN-1`), including `--winner control` / `rollout` | Loose `==`/`!=`, `switch` statements, literals matching no known variation value (`literal_matches_no_variant`), and nested dispatch tables -> left untouched (`uncertain`) |
+| `experiment_sdk` | `getExperimentFlag("flag")`, React `useExperiment("flag")` (inline `?.value`, `?.variant`, `?.enabled` and single-scope `const flag = ...` bindings), and statement `trackExposureEvent("flag", ...)`; `trackEvent(...)` conversion calls are preserved untouched and listed in `plan.conversionEvents` | Unhandled binding properties (`flag.experiment?.inExperiment`), reassigned `let` bindings, or non-statement `trackExposureEvent` calls -> binding kept untouched (`uncertain`) |
 | Lexical scoping | Preserves `{ ... }` block wrappers when `const`, `let`, `class`, or `function` declarations exist inside the kept branch | Cross-file macro expansion or `eval` patterns -> flagged `uncertain` |
 | Parse safety | Syntax errors detected via TypeScript `parseDiagnostics` emit `unparseable_file` instead of guessing partial AST edits | Broken/unparseable source files |
 | Test files | Flag references in `*.test.*`, `*.spec.*`, `tests/`, `__tests__/` are recorded under `affectedTests` | Test code is **never** mutated automatically (test references still block `archive` under `REFERENCES_REMAIN`) |

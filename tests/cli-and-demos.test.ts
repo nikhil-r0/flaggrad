@@ -433,4 +433,77 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(JSON.stringify(grad).length).toBeLessThanOrEqual(3000);
     expect(grad.plan?.diff).toBeUndefined();
   });
+
+  it("DEM-3 & CMD-16: official Experiment SDK app (getExperimentFlag + trackExposureEvent + trackEvent) graduates, preserves conversion call, and archives cleanly", async () => {
+    const officialApp = [
+      "export function renderCheckout(flagsmith: any) {",
+      "  const flag = flagsmith.getExperimentFlag('checkout_v3');",
+      "  flagsmith.trackExposureEvent('checkout_v3', { value: flag?.value });",
+      "  const label = flag?.value === 'B' ? 'Express' : 'Control';",
+      "  flagsmith.trackEvent('checkout_completed', 1);",
+      "  return label;",
+      "}",
+    ].join("\n");
+
+    const repo = createTempRepo({ "src/checkout.ts": officialApp });
+    repos.push(repo);
+    const cli = new FakeFlagsmithCli();
+    const outPath = path.join(os.tmpdir(), `flaggrad-sdk-${Date.now()}.json`);
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "rollout",
+        "--ack",
+        "SRM_UNKNOWN,RESULTS_NOT_FINAL",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(0);
+    expect(grad.plan?.conversionEvents).toEqual([
+      {
+        eventName: "checkout_completed",
+        file: "src/checkout.ts",
+        line: 5,
+        method: "trackEvent",
+      },
+    ]);
+
+    const apply = await runCliCommand(
+      [
+        "plan",
+        "apply",
+        outPath,
+        "--approve",
+        grad.plan!.token,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(apply.exitCode).toBe(0);
+    fs.rmSync(outPath, { force: true });
+    const updated = repo.readFile("src/checkout.ts");
+    expect(updated).not.toContain("getExperimentFlag");
+    expect(updated).not.toContain("trackExposureEvent");
+    expect(updated).toContain("flagsmith.trackEvent('checkout_completed', 1);");
+    expect(updated).toContain("const label = 'Express';");
+
+    repo.commitAll("feat: graduate official experiment flow");
+
+    const arc = await runCliCommand(
+      ["archive", "checkout_v3", "--ref", "main", "--confirm-deployed", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(arc.exitCode).toBe(0);
+    expect(arc.archive?.archived).toBe(true);
+  });
 });

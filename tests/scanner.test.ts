@@ -222,6 +222,85 @@ describe("AST Scanner (SCN-*)", () => {
     expect(res.uncertainRefs[0]?.reason).toBe("unparseable_file");
   });
 
+  it("SCN-17: getExperimentFlag & useExperiment inline and bound shapes resolve cleanly or fail closed on unhandled usage", () => {
+    const clean = scanSources(
+      [
+        {
+          path: "src/Checkout.tsx",
+          content: [
+            "export function Checkout() {",
+            "  const exp = useExperiment('checkout_v3');",
+            "  const inlineVal = flagsmith.getExperimentFlag('checkout_v3')?.value === 'B' ? 1 : 0;",
+            "  return exp?.variant === 'variant_b' ? inlineVal : 0;",
+            "}",
+          ].join("\n"),
+        },
+      ],
+      { flagKey: "checkout_v3", variantValues: ["control", "B"], variantKeys: ["control", "variant_b"] },
+    );
+    expect(clean.uncertainRefs).toEqual([]);
+    expect(clean.supportedRefs.map((r) => r.kind)).toEqual([
+      "variant_ternary",
+      "variant_ternary",
+      "experiment_binding",
+    ]);
+
+    const unsafe = scanSources(
+      [
+        {
+          path: "src/Unsafe.ts",
+          content: [
+            "export function f() {",
+            "  const flag = flagsmith.getExperimentFlag('checkout_v3');",
+            "  if (flag?.experiment?.inExperiment) log('enrolled');",
+            "  return flag?.value === 'B' ? 1 : 0;",
+            "}",
+          ].join("\n"),
+        },
+      ],
+      { flagKey: "checkout_v3" },
+    );
+    expect(unsafe.supportedRefs.map((r) => r.kind)).toEqual(["variant_ternary"]);
+    expect(unsafe.uncertainRefs.map((u) => u.reason)).toEqual([
+      "unsupported_condition_shape",
+    ]);
+  });
+
+  it("SCN-18: trackExposureEvent statements are exposure_tracking, non-statement exposure is uncertain, and trackEvent conversions are preserved without uncertain noise", () => {
+    const res = scanSources(
+      [
+        {
+          path: "src/exp.ts",
+          content: [
+            "flagsmith.trackExposureEvent('checkout_v3', { value: 'B' });",
+            "const r = flagsmith.trackExposureEvent('checkout_v3');",
+            "flagsmith.trackEvent('checkout_completed', 42);",
+            "flagsmith.trackEvent(dynamicMetricName);",
+          ].join("\n"),
+        },
+      ],
+      { flagKey: "checkout_v3" },
+    );
+    expect(res.supportedRefs.map((r) => r.kind)).toEqual(["exposure_tracking"]);
+    expect(res.uncertainRefs.map((r) => r.reason)).toEqual([
+      "unsupported_condition_shape",
+    ]);
+    expect(res.conversionRefs).toEqual([
+      {
+        eventName: "checkout_completed",
+        file: "src/exp.ts",
+        line: 3,
+        method: "trackEvent",
+      },
+      {
+        eventName: null,
+        file: "src/exp.ts",
+        line: 4,
+        method: "trackEvent",
+      },
+    ]);
+  });
+
   it.todo("SCN-13 [P1]: same-file const string binding resolves to supported reference");
   it.todo("SCN-14 [P1]: early-return guard transforms into supported reference");
 });

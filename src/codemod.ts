@@ -1,6 +1,12 @@
 import ts from "typescript";
 import { scanSources } from "./scanner.js";
-import type { CodemodEdit, CodemodResult, CodemodSkipped, Winner } from "./types.js";
+import type {
+  CodemodEdit,
+  CodemodResult,
+  CodemodSkipped,
+  SupportedReference,
+  Winner,
+} from "./types.js";
 
 export interface CodemodInput {
   file: string;
@@ -8,9 +14,13 @@ export interface CodemodInput {
   flagKey: string;
   winner: Winner;
   variantValues?: Array<string | number | boolean>;
+  variantKeys?: string[];
   methods?: {
     boolean?: string[];
     value?: string[];
+    experiment?: string[];
+    exposure?: string[];
+    conversion?: string[];
   };
   receivers?: string[];
 }
@@ -38,6 +48,22 @@ function getLeadingIndent(content: string, pos: number): string {
   return /^[ \t]*$/.test(prefix) ? prefix : "";
 }
 
+function computeFullLineRemovalRange(
+  content: string,
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  const lineStart = content.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const hasOnlyWsBefore = /^[ \t]*$/.test(content.slice(lineStart, start));
+  if (!hasOnlyWsBefore) {
+    return { start, end };
+  }
+  let removeEnd = end;
+  if (content.slice(end, end + 2) === "\r\n") removeEnd = end + 2;
+  else if (content[end] === "\n") removeEnd = end + 1;
+  return { start: lineStart, end: removeEnd };
+}
+
 function hasLexicalDeclarations(block: ts.Block): boolean {
   for (const stmt of block.statements) {
     if (ts.isClassDeclaration(stmt) || ts.isFunctionDeclaration(stmt)) {
@@ -54,7 +80,7 @@ function hasLexicalDeclarations(block: ts.Block): boolean {
 }
 
 function reindentBlockBody(rawInner: string, targetIndent: string, eol: string): string {
-  let inner = rawInner.replace(/^\r?\n/, "").replace(/\r?\n[ \t]*$/, "");
+  const inner = rawInner.replace(/^\r?\n/, "").replace(/\r?\n[ \t]*$/, "");
   if (!inner.trim()) return "";
 
   const lines = inner.split(/\r?\n/);
@@ -104,28 +130,45 @@ function isJsxNode(node: ts.Node): boolean {
   );
 }
 
-export function applyCodemod(input: CodemodInput): CodemodResult {
-  const { file, content, flagKey, winner } = input;
+function runSingleCodemodPass(
+  input: CodemodInput,
+  content: string,
+): {
+  output: string;
+  changed: boolean;
+  applied: CodemodEdit[];
+  skipped: CodemodSkipped[];
+  deferredNested: boolean;
+} {
+  const { file, flagKey, winner } = input;
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
 
   const scan = scanSources([{ path: file, content }], {
     flagKey,
     ...(input.variantValues ? { variantValues: input.variantValues } : {}),
+    ...(input.variantKeys ? { variantKeys: input.variantKeys } : {}),
     ...(input.methods ? { methods: input.methods } : {}),
     ...(input.receivers ? { receivers: input.receivers } : {}),
   });
 
-  const allSupported = [
+  const allSupported: SupportedReference[] = [
     ...scan.supportedRefs,
-    ...scan.testRefs.filter((r): r is typeof scan.supportedRefs[number] => "kind" in r),
+    ...scan.testRefs.filter((r): r is SupportedReference => "kind" in r),
   ];
 
   if (allSupported.length === 0) {
-    const skipped: CodemodSkipped[] = [];
-    for (const u of scan.uncertainRefs) {
-      skipped.push({ kind: u.reason, line: u.line, reason: u.reason });
-    }
-    return { output: content, changed: false, applied: [], skipped };
+    const skipped: CodemodSkipped[] = scan.uncertainRefs.map((u) => ({
+      kind: u.reason,
+      line: u.line,
+      reason: u.reason,
+    }));
+    return {
+      output: content,
+      changed: false,
+      applied: [],
+      skipped,
+      deferredNested: false,
+    };
   }
 
   const sf = ts.createSourceFile(
@@ -136,24 +179,35 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
     getScriptKind(file),
   );
 
-  // Map start -> AST node for fast exact lookup
-  const nodeByStart = new Map<string, ts.Node>();
+  const nodeBySpan = new Map<string, ts.Node>();
   const indexNodes = (node: ts.Node): void => {
-    nodeByStart.set(`${node.getStart(sf)}:${node.getEnd()}`, node);
+    nodeBySpan.set(`${node.getStart(sf)}:${node.getEnd()}`, node);
     ts.forEachChild(node, indexNodes);
   };
   indexNodes(sf);
 
-  const edits: TextEdit[] = [];
+  const candidateEdits: Array<TextEdit & { bindingId?: string; refKind: SupportedReference["kind"] }> = [];
   const skipped: CodemodSkipped[] = [];
+  const skippedBindings = new Set<string>();
 
   for (const ref of allSupported) {
-    const node = nodeByStart.get(`${ref.start}:${ref.end}`);
+    if (ref.kind === "experiment_binding") continue;
+    const node = nodeBySpan.get(`${ref.start}:${ref.end}`);
     if (!node) continue;
 
-    if (ref.kind === "boolean_if" && ts.isIfStatement(node)) {
+    if (ref.kind === "exposure_tracking" && ts.isExpressionStatement(node)) {
+      const range = computeFullLineRemovalRange(content, node.getStart(sf), node.getEnd());
+      candidateEdits.push({
+        start: range.start,
+        end: range.end,
+        replacement: "",
+        meta: { kind: ref.kind, line: ref.line, start: range.start, end: range.end },
+        refKind: ref.kind,
+      });
+    } else if (ref.kind === "boolean_if" && ts.isIfStatement(node)) {
       if (winner.kind !== "boolean") {
         skipped.push({ kind: ref.kind, line: ref.line, reason: "winner_kind_mismatch" });
+        if (ref.bindingId) skippedBindings.add(ref.bindingId);
         continue;
       }
 
@@ -162,47 +216,36 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
       const indent = getLeadingIndent(content, start);
 
       if (winner.enabled) {
-        const replacement = formatKeptStatement(
-          node.thenStatement,
-          content,
-          sf,
-          indent,
-          eol,
-        );
-        edits.push({
+        const replacement = formatKeptStatement(node.thenStatement, content, sf, indent, eol);
+        candidateEdits.push({
           start,
           end,
           replacement,
           meta: { kind: ref.kind, line: ref.line, start, end },
+          ...(ref.bindingId ? { bindingId: ref.bindingId } : {}),
+          refKind: ref.kind,
         });
       } else if (node.elseStatement) {
         const replacement = ts.isIfStatement(node.elseStatement)
-          ? content.slice(
-              node.elseStatement.getStart(sf),
-              node.elseStatement.getEnd(),
-            )
+          ? content.slice(node.elseStatement.getStart(sf), node.elseStatement.getEnd())
           : formatKeptStatement(node.elseStatement, content, sf, indent, eol);
-        edits.push({
+        candidateEdits.push({
           start,
           end,
           replacement,
           meta: { kind: ref.kind, line: ref.line, start, end },
+          ...(ref.bindingId ? { bindingId: ref.bindingId } : {}),
+          refKind: ref.kind,
         });
       } else {
-        // Remove entire `if (...) { ... }` statement + line indent & trailing newline
-        const lineStart = content.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-        const hasOnlyWsBefore = /^[ \t]*$/.test(content.slice(lineStart, start));
-        let removeStart = hasOnlyWsBefore ? lineStart : start;
-        let removeEnd = end;
-        if (hasOnlyWsBefore) {
-          if (content.slice(end, end + 2) === "\r\n") removeEnd = end + 2;
-          else if (content[end] === "\n") removeEnd = end + 1;
-        }
-        edits.push({
-          start: removeStart,
-          end: removeEnd,
+        const range = computeFullLineRemovalRange(content, start, end);
+        candidateEdits.push({
+          start: range.start,
+          end: range.end,
           replacement: "",
-          meta: { kind: ref.kind, line: ref.line, start: removeStart, end: removeEnd },
+          meta: { kind: ref.kind, line: ref.line, start: range.start, end: range.end },
+          ...(ref.bindingId ? { bindingId: ref.bindingId } : {}),
+          refKind: ref.kind,
         });
       }
     } else if (
@@ -212,31 +255,26 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
       let keepTrue: boolean;
       if (ref.kind === "boolean_ternary") {
         if (winner.kind !== "boolean") {
-          skipped.push({
-            kind: ref.kind,
-            line: ref.line,
-            reason: "winner_kind_mismatch",
-          });
+          skipped.push({ kind: ref.kind, line: ref.line, reason: "winner_kind_mismatch" });
+          if (ref.bindingId) skippedBindings.add(ref.bindingId);
           continue;
         }
         keepTrue = winner.enabled;
       } else {
         if (winner.kind !== "variant") {
-          skipped.push({
-            kind: ref.kind,
-            line: ref.line,
-            reason: "winner_kind_mismatch",
-          });
+          skipped.push({ kind: ref.kind, line: ref.line, reason: "winner_kind_mismatch" });
+          if (ref.bindingId) skippedBindings.add(ref.bindingId);
           continue;
         }
-        const equalsLit = String(winner.value) === ref.comparedLiteral;
+        const compareVal =
+          ref.comparedTarget === "variant" ? winner.key : String(winner.value);
+        const equalsLit = compareVal === ref.comparedLiteral;
         keepTrue = ref.operator === "===" ? equalsLit : !equalsLit;
       }
 
       const kept = keepTrue ? node.whenTrue : node.whenFalse;
       const keptText = content.slice(kept.getStart(sf), kept.getEnd());
 
-      // Unwrap enclosing JSX expression container `{cond ? <A/> : <B/>}` -> `<A/>` (CMD-12)
       let start = node.getStart(sf);
       let end = node.getEnd();
       if (node.parent && ts.isJsxExpression(node.parent) && isJsxNode(kept)) {
@@ -244,21 +282,73 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
         end = node.parent.getEnd();
       }
 
-      edits.push({
+      candidateEdits.push({
         start,
         end,
         replacement: keptText,
         meta: { kind: ref.kind, line: ref.line, start, end },
+        ...(ref.bindingId ? { bindingId: ref.bindingId } : {}),
+        refKind: ref.kind,
       });
     }
   }
 
-  if (edits.length === 0) {
-    return { output: content, changed: false, applied: [], skipped };
+  // Filter strictly enclosed nested edits so outer edits apply cleanly first, deferring inner ones
+  const asc = [...candidateEdits].sort(
+    (a, b) => a.start - b.start || b.end - a.end,
+  );
+  const activeEdits: Array<TextEdit & { bindingId?: string }> = [];
+  const bindingIdsDeferred = new Set<string>();
+  let deferredNested = false;
+  for (const ed of asc) {
+    const enclosing = activeEdits.find(
+      (outer) => ed.start >= outer.start && ed.end <= outer.end,
+    );
+    if (enclosing) {
+      deferredNested = true;
+      if (ed.bindingId) bindingIdsDeferred.add(ed.bindingId);
+      continue;
+    }
+    activeEdits.push(ed);
   }
 
-  // Sort descending by start offset (CMD-10, CMD-6) and guard against overlaps
-  const sorted = [...edits].sort((a, b) => b.start - a.start);
+  // Only remove experiment_binding declarations when zero dependent edits were skipped or deferred
+  for (const ref of allSupported) {
+    if (ref.kind !== "experiment_binding") continue;
+    if (
+      ref.bindingId &&
+      (skippedBindings.has(ref.bindingId) || bindingIdsDeferred.has(ref.bindingId))
+    ) {
+      continue;
+    }
+    const node = nodeBySpan.get(`${ref.start}:${ref.end}`);
+    if (!node || !ts.isVariableStatement(node)) continue;
+    const range = computeFullLineRemovalRange(
+      content,
+      node.getStart(sf),
+      node.getEnd(),
+    );
+    const enclosed = activeEdits.some(
+      (outer) => range.start >= outer.start && range.end <= outer.end,
+    );
+    if (enclosed) {
+      deferredNested = true;
+      continue;
+    }
+    activeEdits.push({
+      start: range.start,
+      end: range.end,
+      replacement: "",
+      meta: { kind: ref.kind, line: ref.line, start: range.start, end: range.end },
+    });
+  }
+
+  if (activeEdits.length === 0) {
+    return { output: content, changed: false, applied: [], skipped, deferredNested: false };
+  }
+
+  // Sort descending by start offset (CMD-10, CMD-6) and guard against partial overlaps
+  const sorted = [...activeEdits].sort((a, b) => b.start - a.start);
   for (let i = 0; i < sorted.length - 1; i++) {
     const later = sorted[i]!;
     const earlier = sorted[i + 1]!;
@@ -278,7 +368,45 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
   return {
     output,
     changed: output !== content,
-    applied: edits.map((e) => e.meta),
+    applied: activeEdits.map((e) => e.meta),
     skipped,
+    deferredNested,
+  };
+}
+
+export function applyCodemod(input: CodemodInput): CodemodResult {
+  let current = input.content;
+  const totalApplied: CodemodEdit[] = [];
+  let firstSkipped: CodemodSkipped[] = [];
+
+  for (let pass = 0; pass < 8; pass++) {
+    const res = runSingleCodemodPass(input, current);
+    if (pass === 0) {
+      firstSkipped = res.skipped;
+    }
+    if (!res.changed) {
+      break;
+    }
+    current = res.output;
+    totalApplied.push(...res.applied);
+    if (!res.deferredNested) {
+      // Check if an experiment_binding became clean only on subsequent pass
+      const followUp = runSingleCodemodPass(input, current);
+      if (!followUp.changed) {
+        break;
+      }
+      current = followUp.output;
+      totalApplied.push(...followUp.applied);
+      if (!followUp.deferredNested) {
+        break;
+      }
+    }
+  }
+
+  return {
+    output: current,
+    changed: current !== input.content,
+    applied: totalApplied,
+    skipped: firstSkipped,
   };
 }

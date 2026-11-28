@@ -56,9 +56,9 @@ Dashboard or hosted service, database, custom auth, automatic winner selection b
 
 ## 3. Scope, rings and cut line
 
-- **Ring 1 [P0]:** `WIN-1…4`, `RDY-22`, `RDY-25`, `PLN-11`, `SEC-5`, `SEC-6`, `VER-1/2`, `DOC-1…3`, `DEM-4/5/7`, `REL-1…5` (plus all v1.1 P0s).
+- **Ring 1 [P0]:** `WIN-1…4`, `RDY-22`, `RDY-25`, `PLN-11`, `SEC-5`, `SEC-6`, `VER-1/2`, `DOC-1…3`, `DOC-5`, `SCN-17/18`, `CMD-15/16`, `DEM-4/5/7`, `REL-1…5` (plus all v1.1 P0s).
 - **Ring 2 [P0]:** `SNP-1…3`, `RDY-23`, `DEM-6`, `RPT-1…4`, `CND-1…3`, `SKL-7`.
-- **Ring 3 [P1] (gated backlog):** `RDY-6`, `RDY-24`, `WIN-5`, `SCN-13/14/15/16`, `VER-3/4`, `DOC-4/5`, `WSP-1…3`, `TOK-3`, `CIX-1…3`, `PRC-1…3`, `LDG-1…2`, `OWN-1`, `SKL-8/9`.
+- **Ring 3 [P1] (gated backlog):** `RDY-6`, `RDY-24`, `WIN-5`, `SCN-13/14/15/16`, `VER-3/4`, `DOC-4`, `WSP-1…3`, `TOK-3`, `CIX-1…3`, `PRC-1…3`, `LDG-1…2`, `OWN-1`, `SKL-8/9`.
 - **Roadmap (README only):** OpenFeature, Python adapter, SARIF, MCP wrapper, VS Code surface, batch graduation.
 
 ---
@@ -215,11 +215,12 @@ Default location: `.flaggrad/evidence/<experimentId>.json`.
 
 ## 8. Scanner (`src/scanner.ts`)
 
-`scanSources(files, { flagKey, methods?, receivers?, variantValues?, strictReceivers? })` is pure. Default read methods (`A9`): boolean `hasFeature`, `isFeatureEnabled`; value `getValue`, `getFeatureValue`. Default receiver matching is receiver-agnostic (documented false-positive risk); `receivers` restricts it; `strictReceivers` (`SCN-15`) requires Flagsmith SDK import provenance.
+`scanSources(files, { flagKey, methods?, receivers?, variantValues?, variantKeys?, strictReceivers? })` is pure. Default read methods (`A9`): boolean `hasFeature`, `isFeatureEnabled`; value `getValue`, `getFeatureValue`; experiment `getExperimentFlag`, `useExperiment`; exposure `trackExposureEvent`; conversion `trackEvent`. Default receiver matching is receiver-agnostic (documented false-positive risk); `receivers` restricts it; `strictReceivers` (`SCN-15`) requires Flagsmith SDK import provenance.
 
-### 8.1 Supported references (two categories)
-1. **Boolean branch:** `boolean_if` (`if (R.hasFeature("key")) {…} [else …]` — no negation, no `&&`/`||`, block must not end in return/throw/break/continue unless `else` exists) and `boolean_ternary` (`R.hasFeature("key") ? X : Y`).
-2. **Variant equality ternary:** `variant_ternary` (`R.getValue("key") === "lit" ? X : Y` and `!==`).
+### 8.1 Supported references (Flagsmith feature + Experiment SDK shapes)
+1. **Boolean branch:** `boolean_if` (`if (R.hasFeature("key")) {…} [else …]`, `if (flag?.enabled) {…}`) and `boolean_ternary` (`R.hasFeature("key") ? X : Y`, `flag?.enabled ? X : Y`).
+2. **Variant equality ternary:** `variant_ternary` (`R.getValue("key") === "lit" ? X : Y`, `getExperimentFlag("key")?.value === "lit" ? X : Y`, `useExperiment("key")?.value === "lit" ? X : Y`, bound `const flag = ...; flag?.value === "lit" ? X : Y`, `flag?.variant === "key" ? X : Y`, and `!==`).
+3. **Experiment binding & exposure cleanup:** `exposure_tracking` (statement `trackExposureEvent("key", …)`) and `experiment_binding` (single-declarator `const flag = [await] getExperimentFlag("key") | useExperiment("key")` when 100% of in-scope usages of `flag` are eliminated). `trackEvent("event", …)` conversion calls are recorded in `conversionRefs` / `plan.conversionEvents` and left untouched.
 
 ### 8.2 Requirements
 
@@ -239,6 +240,8 @@ Default location: `.flaggrad/evidence/<experimentId>.json`.
 - **SCN-14** [P1] Early-return guards (`if (flag) { return A } return B`) become supported references (proven by `vm` differential tests).
 - **SCN-15** [P1] With `strictReceivers`, references lacking Flagsmith SDK import provenance (and not matching configured receivers) are `unverified_receiver`.
 - **SCN-16** [P1] Staged alias resolution: `const { hasFeature } = flagsmith` and same-file wrappers resolve or fail closed to uncertain; cross-file wrappers never guessed.
+- **SCN-17** [P0] Official Flagsmith Experiment SDK calls (`getExperimentFlag("key")`, React `useExperiment("key")`) — both inline (`?.value`, `?.variant`, `?.enabled`) and single-scope `const flag = ...` bindings — resolve to supported references when all in-scope usages of the binding are handled cleanly, or fail closed to `uncertain`.
+- **SCN-18** [P0] `trackExposureEvent("key", ...)` statement calls resolve as `exposure_tracking` (failing closed if non-statement), while `trackEvent(...)` conversion calls are captured in `conversionRefs` and never flagged uncertain or mutated.
 
 ---
 
@@ -260,6 +263,8 @@ Default location: `.flaggrad/evidence/<experimentId>.json`.
 - **CMD-12** [P0] JSX expression containers unwrap cleanly.
 - **CMD-13** [P0] Comments follow the kept branch.
 - **CMD-14** [P0] `else if` chains work for both winners.
+- **CMD-15** [P0] `getExperimentFlag` / `useExperiment` transforms keep `flag?.value` (`winner.value`), `flag?.variant` (`winner.key`), and `flag?.enabled`, removing the `const flag = ...` binding only when every usage in scope is transformed (preserving bindings when skipped/uncertain).
+- **CMD-16** [P0] `trackExposureEvent("key", ...)` statements are cleanly removed on graduation; `trackEvent(...)` calls remain byte-identical in source and are listed in `plan.conversionEvents`.
 
 ---
 
@@ -353,7 +358,7 @@ Checks (`pass | warn | fail` with actionable hint): `cli.version`, `cli.auth` (n
 - **DOC-2** [P0] `doctor` is read-only and never mutates Flagsmith or the repo.
 - **DOC-3** [P0] Credential values never appear in output; only variable names and set/unset state.
 - **DOC-4** [P1] Warns when CLI or Flagsmith versions differ from tested table (`CLI 2.0.0`, `Flagsmith 2.295.x`).
-- **DOC-5** [P1] Reports whether Experimentation has a warehouse connection (`A12`).
+- **DOC-5** [P0] Reports whether Experimentation has a warehouse connection (`A12`, `GET /api/v1/environments/<key>/warehouse-connections/`).
 
 ### 13.2 `candidates`
 Lists completed experiments (`A11`) with per-experiment flag, rollout variant, reference counts (`supported`, `uncertain`, `test`), and classification state (`archived_but_referenced` hazards first, `ready_to_graduate`, `graduated_pending_archive`, `protected`, `done`). Running experiments included only with `--all`.
@@ -470,5 +475,5 @@ Four-layer test harness extended cleanly:
 
 ## 20. New & Changed Requirement IDs in v2.0
 
-New IDs: `RDY-22`, `RDY-23`, `RDY-24`, `RDY-25`, `WIN-1`..`WIN-5`, `SNP-1`..`SNP-3`, `PLN-11`, `VER-1`..`VER-4`, `DOC-1`..`DOC-5`, `CND-1`..`CND-3`, `RPT-1`..`RPT-4`, `CIX-1`..`CIX-3`, `PRC-1`..`PRC-3`, `LDG-1`..`LDG-2`, `WSP-1`..`WSP-3`, `OWN-1`, `SCN-15`, `SCN-16`, `SEC-5`, `SEC-6`, `SKL-7`..`SKL-9`, `DEM-4`..`DEM-7`, `REL-1`..`REL-5`, `TOK-3`.
+New IDs: `RDY-22`, `RDY-23`, `RDY-24`, `RDY-25`, `WIN-1`..`WIN-5`, `SNP-1`..`SNP-3`, `PLN-11`, `VER-1`..`VER-4`, `DOC-1`..`DOC-5`, `CND-1`..`CND-3`, `RPT-1`..`RPT-4`, `CIX-1`..`CIX-3`, `PRC-1`..`PRC-3`, `LDG-1`..`LDG-2`, `WSP-1`..`WSP-3`, `OWN-1`, `SCN-15`, `SCN-16`, `SCN-17`, `SCN-18`, `CMD-15`, `CMD-16`, `SEC-5`, `SEC-6`, `SKL-7`..`SKL-9`, `DEM-4`..`DEM-7`, `REL-1`..`REL-5`, `TOK-3`.
 Changed from v1.1: `CLI-1`, `PLN-1`, `PLN-2`, `PLN-8`, `SEC-2`, `SEC-4`, `ADP-7`, `CMD-3`, `CMD-9`, `DEM-3`, `§5.2`, `§16`.

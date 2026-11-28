@@ -59,12 +59,29 @@ function evaluateModule(
       k === flagKey && winner.kind === "variant" ? winner.value : null,
     getFeatureValue: (k: string) =>
       k === flagKey && winner.kind === "variant" ? winner.value : null,
+    getExperimentFlag: (k: string) =>
+      k !== flagKey
+        ? { enabled: false, value: null, variant: null }
+        : winner.kind === "boolean"
+          ? { enabled: winner.enabled, value: null, variant: null }
+          : { enabled: true, value: winner.value, variant: winner.key },
+    useExperiment: (k: string) =>
+      k !== flagKey
+        ? { enabled: false, value: null, variant: null }
+        : winner.kind === "boolean"
+          ? { enabled: winner.enabled, value: null, variant: null }
+          : { enabled: true, value: winner.value, variant: winner.key },
+    trackExposureEvent: () => {},
+    trackEvent: () => {},
   };
 
   const sandbox = {
     module: moduleObj,
     exports: exportsObj,
     flagsmith: stubFlagsmith,
+    useExperiment: stubFlagsmith.useExperiment,
+    trackExposureEvent: stubFlagsmith.trackExposureEvent,
+    trackEvent: stubFlagsmith.trackEvent,
     React: {
       createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({
         type,

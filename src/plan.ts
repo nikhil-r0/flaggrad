@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  ConversionEventReference,
   DependenciesEvidence,
   EnvironmentEvidence,
   ExperimentEvidence,
@@ -23,6 +24,7 @@ export interface BuildPlanInput {
   environmentsChecked?: string[];
   files: PlanFileEntry[];
   affectedTests: string[];
+  conversionEvents?: ConversionEventReference[];
   ttlHours?: number;
   now?: () => Date;
 }
@@ -147,6 +149,13 @@ export function buildPlan(input: BuildPlanInput): GraduationPlan {
     },
     files: input.files.map((f) => ({ ...f })),
     affectedTests: [...input.affectedTests],
+    ...(input.conversionEvents && input.conversionEvents.length > 0
+      ? {
+          conversionEvents: [...input.conversionEvents]
+            .map((c) => ({ ...c }))
+            .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line),
+        }
+      : {}),
     createdAt: createdDate.toISOString(),
     expiresAt: expiresDate.toISOString(),
   };
@@ -211,6 +220,15 @@ export function renderDecisionRecord(
     lines.push("- None detected.");
   } else {
     for (const t of plan.affectedTests) lines.push(`- \`${t}\``);
+  }
+
+  if (plan.conversionEvents && plan.conversionEvents.length > 0) {
+    lines.push("", "## Conversion Events (Preserved Untouched)");
+    for (const c of plan.conversionEvents) {
+      lines.push(
+        `- \`${c.eventName ?? "<dynamic>"}\` via \`${c.method}\` (\`${c.file}:${c.line}\`)`,
+      );
+    }
   }
 
   if (verifyInfo) {

@@ -293,8 +293,10 @@ export async function runCliCommand(
       );
 
       if (cliOk) {
+        let projectOk = false;
         try {
           await deps.flagsmith.listProjectTags(projectId);
+          projectOk = true;
           checks.push({
             id: "api.reachable",
             status: "pass",
@@ -308,6 +310,54 @@ export async function runCliCommand(
             message: redactSecrets(msg),
             hint: `Verify Flagsmith is running at ${apiUrl} and ${credVar} has access to project ${projectId}.`,
           });
+        }
+
+        // DOC-5: Experimentation warehouse connection check (A12)
+        if (projectOk && deps.flagsmith.getWarehouseConnections) {
+          const envCatalog = await fetchEnvCatalog(deps.flagsmith, projectId);
+          const targetEnvKey = parsed.environment
+            ? resolveEnvMeta(parsed.environment, envCatalog).apiKey
+            : envCatalog[0]?.apiKey;
+          if (!targetEnvKey) {
+            checks.push({
+              id: "experimentation.warehouse",
+              status: "warn",
+              message: "Warehouse connection check skipped (no project environment resolved).",
+              hint: "Pass --environment <env-key> to verify Experimentation warehouse connections.",
+            });
+          } else {
+            try {
+              const rawWh = await deps.flagsmith.getWarehouseConnections(targetEnvKey);
+              const whItems = Array.isArray(rawWh)
+                ? rawWh
+                : Array.isArray(asObj(rawWh)?.results)
+                  ? (asObj(rawWh)!.results as unknown[])
+                  : [];
+              checks.push(
+                whItems.length > 0
+                  ? {
+                      id: "experimentation.warehouse",
+                      status: "pass",
+                      message: `Experimentation warehouse connection configured (${whItems.length}).`,
+                    }
+                  : {
+                      id: "experimentation.warehouse",
+                      status: "warn",
+                      message:
+                        "No warehouse connection configured for Experimentation in this environment.",
+                      hint: "Configure a warehouse connection in Flagsmith before relying on native Experimentation.",
+                    },
+              );
+            } catch (e) {
+              const msg = e instanceof Error ? e.message : String(e);
+              checks.push({
+                id: "experimentation.warehouse",
+                status: "warn",
+                message: redactSecrets(msg),
+                hint: "Pass --environment <env-key> or verify warehouse-connections permissions.",
+              });
+            }
+          }
         }
       }
 
@@ -630,9 +680,16 @@ export async function runCliCommand(
       ]);
 
       const variantValues = getKnownVariationValues(flag);
+      const variantKeys =
+        experiment.variants.length > 0
+          ? experiment.variants
+          : flag.variants.length > 0
+            ? flag.variants
+            : undefined;
       const scan = scanSources(treeFiles, {
         flagKey: parsed.flag,
         ...(variantValues ? { variantValues } : {}),
+        ...(variantKeys ? { variantKeys } : {}),
       });
       const fileContentMap = new Map(treeFiles.map((f) => [f.path, f.content]));
 
@@ -652,6 +709,7 @@ export async function runCliCommand(
             flagKey: parsed.flag,
             winner,
             ...(variantValues ? { variantValues } : {}),
+            ...(variantKeys ? { variantKeys } : {}),
           });
           applicableCodemodCount += mod.applied.length;
           for (const s of mod.skipped) {
@@ -729,6 +787,9 @@ export async function runCliCommand(
         environmentsChecked: checkMetas.map((m) => m.safeLabel),
         files: planFiles,
         affectedTests,
+        ...(scan.conversionRefs.length > 0
+          ? { conversionEvents: scan.conversionRefs }
+          : {}),
         ...(parsed.ttl !== undefined ? { ttlHours: parsed.ttl } : {}),
         now: clock,
       });
@@ -756,6 +817,9 @@ export async function runCliCommand(
           expiresAt: plan.expiresAt,
           files: plan.files.map((f) => f.path),
           affectedTests: plan.affectedTests,
+          ...(plan.conversionEvents && plan.conversionEvents.length > 0
+            ? { conversionEvents: plan.conversionEvents }
+            : {}),
           ...(parsed.includeDiff ? { diff: diffStrings } : {}),
         },
       };

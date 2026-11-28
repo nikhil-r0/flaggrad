@@ -26,6 +26,24 @@ describe("Codemod (CMD-*)", () => {
     expect(res.skipped.map((s) => s.reason)).toContain("winner_kind_mismatch");
   });
 
+  it("CMD-4 & CMD-15: preserves getExperimentFlag const binding when branch is skipped due to winner_kind_mismatch", () => {
+    const input = [
+      "export function run() {",
+      "  const flag = flagsmith.getExperimentFlag('f');",
+      "  return flag?.value === 'B' ? 1 : 2;",
+      "}",
+    ].join("\n");
+    const res = applyCodemod({
+      file: "src/mismatch-binding.ts",
+      content: input,
+      flagKey: "f",
+      winner: { kind: "boolean", enabled: true },
+    });
+    expect(res.changed).toBe(false);
+    expect(res.output).toBe(input);
+    expect(res.skipped.map((s) => s.reason)).toContain("winner_kind_mismatch");
+  });
+
   it("CMD-7 & CMD-8: output always parses and is idempotent across boolean and variant winners", () => {
     const samples = [
       {
