@@ -12,7 +12,7 @@ This document records everything observed while running **FlagGrad**'s Flagsmith
 - **Non-secret seeded IDs (for local E2E reproduction):**
   - Organisation: `1` (`FlagGrad Org`)
   - Project: `1` (`FlagGrad Demo`)
-  - Environments: `Development` (`ConfXg6L4TVgv3Fgmnum2v`), `Production` (`Qc5m7bw7NjVmdzsNnNpaF5`)
+  - Environments (local Docker client-side env keys): `Development` (`ConfXg6L4TVgv3Fgmnum2v`), `Production` (`Qc5m7bw7NjVmdzsNnNpaF5`)
   - Features:
     - `checkout_variant` (id `1`, `MULTIVARIATE`, experiment `1` & `2`)
     - `protected_checkout` (id `2`, `STANDARD`, tag `permanent` id `1` with `is_permanent: true`)

@@ -61,6 +61,14 @@ Always consult [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) before
 
 ---
 
-## 6. Documentation Upkeep
+## 6. Documentation Upkeep & Quick Lookup Map
 - Whenever you discover a new Flagsmith API quirk, CLI behavior, or architecture decision during implementation or E2E runs, update `docs/` (especially [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) and [docs/architecture-decisions.md](./docs/architecture-decisions.md)) in the same commit.
 - Never claim `"safe to delete"` or `"safe to remove"` in report text, decision records, CLI output, or docs.
+
+| Topic | Reference |
+|---|---|
+| Spec requirements, CLI contract, exit codes | [spec.md](./spec.md) |
+| Live Flagsmith `v2.295.2` & CLI `v2.0.0` quirks | [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) |
+| Spec `v1` → `v1.1` architecture decisions | [docs/architecture-decisions.md](./docs/architecture-decisions.md) |
+| Pain points research & product positioning | [docs/research-pain-points.md](./docs/research-pain-points.md) |
+| Final-stretch priorities, demo guardrails & submission | [docs/hackathon-playbook.md](./docs/hackathon-playbook.md) |

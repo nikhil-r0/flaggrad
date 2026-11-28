@@ -11,4 +11,5 @@ See:
 - [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) — live Flagsmith `v2.295.2` + CLI `v2.0.0` integration findings
 - [docs/architecture-decisions.md](./docs/architecture-decisions.md) — `v1` → `v1.1` spec corrections
 - [docs/research-pain-points.md](./docs/research-pain-points.md) — developer pain points research and positioning
+- [docs/hackathon-playbook.md](./docs/hackathon-playbook.md) — final-stretch execution plan, demo guardrails (`SRM_UNKNOWN` / `FLAGSMITH_DRIFT`), and quick lookup guide
 - `tests/fixtures/captured/` — real JSON payloads captured from self-hosted Flagsmith `v2.295.2` via `flagsmith` CLI `v2.0.0`
