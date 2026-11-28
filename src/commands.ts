@@ -83,15 +83,11 @@ async function resolveProjectFeatureAndTags(
   flagsmith: FlagsmithClient,
   flagName: string,
   projectId: string,
-  featureIdHint?: number,
 ) {
-  let featureId = featureIdHint ?? 0;
   let cliFeat: unknown = null;
-  if (featureId <= 0) {
-    cliFeat = await flagsmith.getFeature(flagName);
-    const idVal = asObj(cliFeat)?.id;
-    if (typeof idVal === "number") featureId = idVal;
-  }
+  cliFeat = await flagsmith.getFeature(flagName);
+  const idVal = asObj(cliFeat)?.id;
+  const featureId = typeof idVal === "number" ? idVal : 0;
 
   const [rawProjectFeat, rawTags] = await Promise.all([
     featureId > 0
@@ -178,12 +174,10 @@ export async function runCliCommand(
         ),
       ]);
       const experiment = normalizeExperiment(rawExp, rawRes, preWinner);
-      const expFeatId = asObj(asObj(rawExp)?.feature)?.id;
       const { featureId, flag } = await resolveProjectFeatureAndTags(
         deps.flagsmith,
         parsed.flag,
         projectId,
-        typeof expFeatId === "number" ? expFeatId : undefined,
       );
 
       const envKeysToCheck =

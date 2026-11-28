@@ -48,12 +48,28 @@ async function main() {
   const auth = { Authorization: `Token ${login.key}` };
 
   const orgs = listOf(await http("GET", "/api/v1/organisations/", undefined, auth));
-  const org = orgs[0] ?? (await http("POST", "/api/v1/organisations/", { name: "FlagGrad Org" }, auth));
+  const org =
+    orgs.find((o) => o.name === "FlagGrad Org") ??
+    orgs[0] ??
+    (await http("POST", "/api/v1/organisations/", { name: "FlagGrad Org" }, auth));
+
+  const existingKeys = listOf(
+    await http("GET", `/api/v1/organisations/${org.id}/master-api-keys/`, undefined, auth),
+  );
+  for (const k of existingKeys) {
+    if (k.name && (k.name.startsWith("flaggrad-seed-") || k.name === "flaggrad-seed-key")) {
+      try {
+        await http("DELETE", `/api/v1/organisations/${org.id}/master-api-keys/${k.id}/`, undefined, auth);
+      } catch {
+        // ignore deletion failure on older key
+      }
+    }
+  }
 
   const mkey = await http(
     "POST",
     `/api/v1/organisations/${org.id}/master-api-keys/`,
-    { name: `flaggrad-seed-${Date.now()}`, is_admin: true },
+    { name: "flaggrad-seed-key", is_admin: true },
     auth,
   );
 
@@ -82,8 +98,9 @@ async function main() {
     ));
 
   const feats = listOf(await http("GET", `/api/v1/projects/${project.id}/features/`, undefined, auth));
-  if (!feats.find((f) => f.name === "protected_checkout")) {
-    await http(
+  let protectedFeat = feats.find((f) => f.name === "protected_checkout");
+  if (!protectedFeat) {
+    protectedFeat = await http(
       "POST",
       `/api/v1/projects/${project.id}/features/`,
       { name: "protected_checkout", type: "STANDARD", default_enabled: false, tags: [permTag.id] },
@@ -189,6 +206,30 @@ async function main() {
     );
   }
 
+  let protectedExp = exps.find((x) => x.name === "protected_checkout_test");
+  if (!protectedExp) {
+    try {
+      protectedExp = await http(
+        "POST",
+        `/api/v1/environments/${prod.api_key}/experiments/`,
+        {
+          feature: protectedFeat.id,
+          name: "protected_checkout_test",
+          hypothesis: "Testing protected checkout rollout.",
+          metrics: [{ metric: metric.id, expected_direction: "increase" }],
+          experiment_rollout: {
+            enabled: true,
+            rollout_percentage: 100,
+            feature_state_value: { type: "bool", value: true },
+          },
+        },
+        auth,
+      );
+    } catch {
+      // ignore if experiment exists
+    }
+  }
+
   const hostPort = new URL(BASE).host.replace(/[:.-]/g, "_");
   console.log("Seed ready:");
   console.log(`  export FLAGSMITH_API_URL=${BASE}`);
@@ -198,6 +239,9 @@ async function main() {
   console.log(`  export FLAGSMITH_ENVIRONMENT=${prod.api_key}`);
   console.log(`  export FLAGGRAD_DEV_ENV=${dev.api_key}`);
   console.log(`  export FLAGGRAD_E2E_EXPERIMENT_ID=${exp.id}`);
+  if (protectedExp) {
+    console.log(`  export FLAGGRAD_PROTECTED_EXPERIMENT_ID=${protectedExp.id}`);
+  }
 }
 
 main().catch((err) => {

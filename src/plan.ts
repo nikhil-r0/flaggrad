@@ -71,6 +71,8 @@ export function computeEvidenceHash(input: ReadinessInput): string {
     },
     experiment: {
       id: input.experiment.id,
+      featureId: input.experiment.featureId ?? null,
+      featureName: input.experiment.featureName ?? null,
       status: input.experiment.status,
       variants: [...input.experiment.variants],
       controlVariant: input.experiment.controlVariant ?? null,
@@ -470,9 +472,14 @@ async function fetchFreshEvidenceHash(
     sample = anyUnknown ? "unknown" : anyInsufficient ? "insufficient" : "sufficient";
   }
 
+  const expFeature = asRec(expRec?.feature);
+  const expFeatureId = typeof expFeature?.id === "number" ? expFeature.id : undefined;
+  const expFeatureName = typeof expFeature?.name === "string" ? expFeature.name : undefined;
   const expStatusRaw = typeof expRec?.status === "string" ? expRec.status.toLowerCase() : "";
   const experiment: ExperimentEvidence = {
     id: String(expRec?.id ?? plan.experimentId),
+    ...(expFeatureId !== undefined ? { featureId: expFeatureId } : {}),
+    ...(expFeatureName !== undefined ? { featureName: expFeatureName } : {}),
     status:
       expStatusRaw === "completed"
         ? "completed"

@@ -10,6 +10,7 @@ export type ReasonCode =
   | "EXPERIMENT_NOT_FOUND"
   | "EXPERIMENT_RUNNING"
   | "EXPERIMENT_STATUS_UNKNOWN"
+  | "EXPERIMENT_FLAG_MISMATCH"
   | "RESULTS_UNAVAILABLE"
   | "SRM_FAILED"
   | "SRM_UNKNOWN"
@@ -82,6 +83,8 @@ export type SampleStatus = "sufficient" | "insufficient" | "unknown";
 
 export interface ExperimentEvidence {
   id: string;
+  featureId?: number;
+  featureName?: string;
   status: ExperimentStatusEvidence;
   variants: string[];
   controlVariant?: string;

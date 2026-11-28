@@ -340,6 +340,8 @@ export function normalizeExperiment(
         : "unknown";
 
   const feature = asRecord(exp.feature);
+  const featureId = typeof feature?.id === "number" ? feature.id : undefined;
+  const featureName = typeof feature?.name === "string" ? feature.name : undefined;
   const variants: string[] = [];
   if (feature) {
     const fType = typeof feature.type === "string" ? feature.type.toUpperCase() : "";
@@ -375,6 +377,8 @@ export function normalizeExperiment(
   if (!resObj || !payload) {
     return {
       id: typeof exp.id === "number" || typeof exp.id === "string" ? String(exp.id) : "",
+      ...(featureId !== undefined ? { featureId } : {}),
+      ...(featureName !== undefined ? { featureName } : {}),
       status,
       variants,
       ...(variants.includes("control") ? { controlVariant: "control" } : {}),
@@ -401,6 +405,8 @@ export function normalizeExperiment(
 
   return {
     id: typeof exp.id === "number" || typeof exp.id === "string" ? String(exp.id) : "",
+    ...(featureId !== undefined ? { featureId } : {}),
+    ...(featureName !== undefined ? { featureName } : {}),
     status,
     variants,
     ...(variants.includes("control") ? { controlVariant: "control" } : {}),

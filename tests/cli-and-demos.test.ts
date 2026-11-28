@@ -61,11 +61,40 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     repos.push(repo);
 
     const cli = new FakeFlagsmithCli({
+      feature: { id: 2, name: "protected_checkout", type: "STANDARD" },
       projectFeature: { id: 2, name: "protected_checkout", is_archived: false, tags: [1] },
       projectTags: { results: [{ id: 1, label: "permanent", is_permanent: true }] },
+      experimentsById: {
+        "2": {
+          id: 2,
+          name: "protected_checkout_test",
+          status: "completed",
+          feature: { id: 2, name: "protected_checkout", type: "STANDARD" },
+        },
+      },
     });
 
     const grad = await runCliCommand(
+      [
+        "graduate",
+        "protected_checkout",
+        "--experiment",
+        "2",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "on",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(10);
+    expect(grad.decision).toBe("BLOCKED");
+    expect(grad.reasons?.map((r) => r.code)).toContain("PROTECTED_FLAG");
+    expect(grad.plan).toBeUndefined();
+
+    // Experiment flag mismatch blocks if an experiment for another feature is used
+    const mismatch = await runCliCommand(
       [
         "graduate",
         "protected_checkout",
@@ -74,14 +103,14 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--environment",
         "Qc5m7bw7NjVmdzsNnNpaF5",
         "--winner",
-        "B",
+        "on",
         "--json",
       ],
       { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
     );
-    expect(grad.exitCode).toBe(10);
-    expect(grad.decision).toBe("BLOCKED");
-    expect(grad.plan).toBeUndefined();
+    expect(mismatch.exitCode).toBe(10);
+    expect(mismatch.decision).toBe("BLOCKED");
+    expect(mismatch.reasons?.map((r) => r.code)).toContain("EXPERIMENT_FLAG_MISMATCH");
 
     const arch = await runCliCommand(
       ["archive", "protected_checkout", "--ref", "main", "--confirm-deployed", "--json"],

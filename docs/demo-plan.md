@@ -1,7 +1,7 @@
-# FlagGrad — Detailed Demo Plan (Track 3 & Track 4)
+# FlagGrad — Canonical Demo Video Script & Plan (Track 3 & Track 4)
 
-**Target video length:** ~4 minutes (`3:45–4:15`)  
-**Core thesis:** Contrast **refusal when evidence is missing/incomplete** vs. **evidence-backed code graduation, tests, commit, and post-deploy flag archival** — culminating in an **independent target repository** (not the FlagGrad repo itself).
+**Target video length:** ~2:50–3:00 (Toggle Wars hackathon recommendation: 2–3 minutes max, 15 seconds problem)  
+**Core thesis:** Contrast **honest refusal when evidence is missing, conflicting, or protected** vs. **evidence-backed code graduation, tests, commit, and post-deploy flag archival** — executed on an **independent sample repository** outside FlagGrad itself.
 
 ---
 
@@ -11,19 +11,19 @@ Complete this off-camera before pressing record so zero API keys appear on scree
 
 ### A. Self-Hosted Flagsmith State (`http://localhost:8000`)
 
-1. Ensure Flagsmith containers (`flagsmith-flagsmith-1`, `flagsmith_postgres`, `flagsmith-flagsmith-task-processor-1`) are up and healthy.
-2. Seed / reset the demo project once (more than 5 minutes before recording):
+1. Ensure Flagsmith containers (`flagsmith-flagsmith-1`, `flagsmith_postgres`, `flagsmith-flagsmith-task-processor-1`) are running.
+2. Build and run the seed script (more than 5 minutes before recording):
    ```bash
    cd /mnt/extra-maal/flagsmith-toggle/flaggrad
    npm run build
    npm run seed:demo
    ```
-3. Source the printed exports (`FLAGSMITH_API_URL`, `FLAGSMITH_API_KEY_localhost_8000`, `FLAGSMITH_ORGANISATION`, `FLAGSMITH_PROJECT`, `FLAGSMITH_ENVIRONMENT`, `FLAGGRAD_DEV_ENV`, `FLAGGRAD_E2E_EXPERIMENT_ID`) in your recording shell cleanly and `clear` the terminal so the Master API key is never visible on screen.
-4. Confirm `checkout_v3` is **unarchived** before starting the take (if an earlier take archived `checkout_v3`, unarchive it via UI or seed a fresh feature/experiment so `archive` mutates cleanly during Scene 5).
+3. Source the printed exports (`FLAGSMITH_API_URL`, `FLAGSMITH_API_KEY_localhost_8000`, `FLAGSMITH_ORGANISATION`, `FLAGSMITH_PROJECT`, `FLAGSMITH_ENVIRONMENT`, `FLAGGRAD_DEV_ENV`, `FLAGGRAD_E2E_EXPERIMENT_ID`, `FLAGGRAD_PROTECTED_EXPERIMENT_ID`) in your recording shell cleanly and `clear` the terminal so credentials never appear on screen.
+4. Ensure `checkout_v3` is **unarchived** before starting the take.
 
-### B. External Target Repository (`/tmp/flaggrad-live-demo-app`)
+### B. Independent Sample Repository (`/tmp/flaggrad-live-demo-app`)
 
-Create a standalone TypeScript repository outside `flaggrad` so judges see a real migration on an external codebase:
+Prepare a clean standalone TypeScript repository outside `flaggrad` so judges see a migration on an independent codebase:
 
 ```bash
 rm -rf /tmp/flaggrad-live-demo-app && mkdir -p /tmp/flaggrad-live-demo-app/src /tmp/flaggrad-live-demo-app/tests
@@ -64,46 +64,54 @@ test("renders B CTA", () => {
   assert.match(renderCheckoutCta(client), /Complete Express Checkout/);
 });
 EOF
-git add -A && git commit -m "init: external demo app with checkout_v3 experiment"
+git add -A && git commit -m "init: sample app with checkout_v3 experiment"
 ```
 
 ---
 
-## 2. Scene-by-Scene Script & Timing
+## 2. Fast 3-Minute Video Script & Beat Sheet
 
-### Intro & Architecture Hook (`0:00 – 0:30`)
-- **Visual:** Show `README.md` architecture box (`Pure Core` <- `FlagsmithCli` / `GitRepo`) alongside `http://localhost:8000` dashboard open on experiment `checkout_v3`.
+```
+┌───────────────────────────────────────────────────────────────────────────┐
+│ 0:00 - 0:15   Problem & One-Line Pitch                                    │
+│ 0:15 - 0:40   Live Flagsmith Inspection & Honest SRM_UNKNOWN Explanation  │
+│ 0:40 - 1:05   Two Safety Refusals (PROTECTED_FLAG & ENV_DISAGREEMENT)     │
+│ 1:05 - 2:10   Main Graduation: Plan, Wrong-Token Refusal, Apply, & Tests  │
+│ 2:10 - 2:35   Archive Safeguards & Honest Pre-Deploy Reference Checks     │
+│ 2:35 - 2:55   Track 4 Agent Skill Checkpoints, Token Budgets, & Close     │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+### Beat 1: Problem & Pitch (`0:00 – 0:15`)
+- **Visual:** Terminal showing `/tmp/flaggrad-live-demo-app` with Flagsmith UI (`http://localhost:8000`) visible in background.
 - **Narration:**
-  > "AI coding agents can delete `if` statements all day—but deleting an experiment flag without checking statistical validity, segment overrides, protected tags, or deployment status breaks production. FlagGrad sits in between: it retrieves real Flagsmith evidence, proves readiness or refuses cleanly, applies deterministic AST edits behind a SHA-256 approval plan, and only archives a flag after the change is committed and deployed."
+  > "Experiments end, but their feature flags and losing code paths remain in production. AI coding tools can delete `if` statements all day—but doing so without verifying statistical validity, environment drift, or deployment order breaks apps. FlagGrad verifies real Flagsmith evidence, refuses when data is missing, and graduates winning behavior into permanent code."
 
-### Scene 1 — Live Flagsmith `v2.295.2` Inspection (`0:30 – 1:05`)
-- **Command (inside `/tmp/flaggrad-live-demo-app`):**
+### Beat 2: Real Flagsmith Integration & `SRM_UNKNOWN` (`0:15 – 0:40`)
+- **Command:**
   ```bash
   flaggrad experiment inspect "$FLAGGRAD_E2E_EXPERIMENT_ID" \
     --environment "$FLAGSMITH_ENVIRONMENT" --json
   ```
 - **Point out on screen:**
-  - Compact JSON payload (`~411` chars, under the `1,500`-char `TOK-1` budget).
-  - Real Flagsmith `v2.295.2` output: `status: "completed"`, `sample: "sufficient"`, `asOf` freshness timestamp, and `srm: "unknown"` (`srmPValue: null`).
-- **Key talking point:** Explain that self-hosted Flagsmith `v2.295.2` resets `srm_p_value` to `null` once an experiment completes at 100% rollout—FlagGrad surfaces that honestly instead of fabricating a green checkmark.
+  - Compact JSON response (`411` chars, well under the `1,500`-char `TOK-1` budget).
+  - Completed status, verified sample sufficiency (`n >= 50` per variant and `>= 5` conversions on occurrence metrics), freshness timestamp `asOf`.
+  - Honest `srm: "unknown"` (`srmPValue: null`).
+- **Talking point:** Explain that when Flagsmith `v2.295.2` completes an experiment and rolls out 100% to the winner, `srm_p_value` is emitted as `null`. FlagGrad surfaces this honestly instead of fabricating a green checkmark.
 
-### Scene 2 — Refusal Contrast Part A: `BLOCKED` Protected Flag (`1:05 – 1:35`)
-- **Command (`DEM-2`, exit `10`):**
+### Beat 3: Two Safety Refusals (`0:40 – 1:05`)
+- **Refusal 1: Protected Flag (`DEM-2`, exit `10`):**
   ```bash
-  # Even with --ack attempts, BLOCKED reasons cannot be bypassed
   flaggrad graduate protected_checkout \
-    --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
+    --experiment "$FLAGGRAD_PROTECTED_EXPERIMENT_ID" \
     --environment "$FLAGSMITH_ENVIRONMENT" \
-    --winner B \
+    --winner on \
     --ack PROTECTED_FLAG \
     --dry-run --json
   ```
-- **Point out on screen:**
-  - `exitCode: 10`, `decision: "BLOCKED"`, `reasons: [{ code: "PROTECTED_FLAG", severity: "block", acknowledged: false }]`, no `plan` emitted.
-  - Mention real integration detail: `flagsmith feature get` strips `tags` and `is_archived`, so FlagGrad fetches project features + tags directly (and fails closed as `PROTECTED_FLAG` if tag metadata is unreadable).
-
-### Scene 3 — Refusal Contrast Part B: `NEEDS_REVIEW` Pause (`1:35 – 2:10`)
-- **Command (`DEM-1`, exit `11`):**
+  - Result: `exitCode: 10`, `decision: "BLOCKED"`, `PROTECTED_FLAG` (cannot be overridden by `--ack`).
+  - *Talking point:* Note that FlagGrad also verifies feature identity (`EXPERIMENT_FLAG_MISMATCH`), refusing if an experiment for another feature is supplied.
+- **Refusal 2: Dev/Prod Disagreement (`DEM-1`, exit `11`):**
   ```bash
   flaggrad graduate checkout_v3 \
     --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
@@ -112,15 +120,11 @@ git add -A && git commit -m "init: external demo app with checkout_v3 experiment
     --winner B \
     --dry-run --json
   ```
-- **Point out on screen:**
-  - `exitCode: 11`, `decision: "NEEDS_REVIEW"`.
-  - Two explicit review items:
-    1. `ENV_DISAGREEMENT` (`development` is still split `50/50` while `production` rolled out 100% `B`).
-    2. `SRM_UNKNOWN` (`srm_p_value: null` post-rollout).
-  - `affectedTests: ["tests/checkout.test.mjs"]` is listed rather than mutated automatically.
+  - Result: `exitCode: 11`, `decision: "NEEDS_REVIEW"` (`ENV_DISAGREEMENT` + `SRM_UNKNOWN`).
+  - *Talking point:* Flagsmith staging is still split 50/50 while production is on B. FlagGrad stops the engineer before modifying code.
 
-### Scene 4 — Plan, Tamper/Approval Check & Deterministic Apply (`2:10 – 2:55`)
-1. **Acknowledge & write signed plan:**
+### Beat 4: Main Graduation Workflow (`1:05 – 2:10`)
+1. **Acknowledge review items & generate plan:**
    ```bash
    flaggrad graduate checkout_v3 \
      --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
@@ -128,54 +132,59 @@ git add -A && git commit -m "init: external demo app with checkout_v3 experiment
      --environments "$FLAGSMITH_ENVIRONMENT,$FLAGGRAD_DEV_ENV" \
      --winner B \
      --ack ENV_DISAGREEMENT,SRM_UNKNOWN \
-     --out graduation-plan.json --include-diff --json
+     --out graduation-plan.json --json
    ```
-   Copy the emitted 12-char `plan.token`.
-2. **Prove approval & drift guard (`exit 14`):**
+   Show generated plan and note the emitted 12-char approval token.
+2. **Prove tamper/approval safeguard (`exit 14`):**
    ```bash
    flaggrad plan apply graduation-plan.json --approve wrongtoken12 --json
    ```
-   Show `APPROVAL_MISMATCH` (`exit 14`) — zero files touched on disk.
-3. **Apply cleanly (`exit 0`), inspect diff, test & commit:**
+   Show `APPROVAL_MISMATCH` (`exit 14`) — zero disk modifications.
+3. **Apply with correct token, inspect diff & test:**
    ```bash
-   flaggrad plan apply graduation-plan.json --approve "<token>" --json
+   flaggrad plan apply graduation-plan.json --approve "<emitted-12-char-token>" --json
    git diff src/checkout.ts
    npm test
    ```
-   Highlight in `git diff`:
-   - `flagsmith.getValue("checkout_v3") === "B" ? ... : ...` simplified cleanly to `"Complete Express Checkout"`.
+   Highlight the AST transformation:
+   - Winning variant copy `"Complete Express Checkout"` survived cleanly.
    - Inline comment `// winning treatment copy` preserved.
-   - Sibling flag `checkout_legacy` completely untouched.
-   - `tests/checkout.test.mjs` untouched (explicit human/agent responsibility).
+   - Sibling flag `checkout_legacy` untouched.
+   - `npm test` passes.
 
-### Scene 5 — Ref-Verified Zero-Ref Check & Post-Deploy Archive (`2:55 – 3:35`)
-1. **Show `archive` inspects committed `--ref main`, not uncommitted edits (`ARC-2` & `ARC-7`, exit `13`):**
-   - Before committing updated `src/checkout.ts` / `tests/checkout.test.mjs`, run:
-     ```bash
-     flaggrad archive checkout_v3 --ref main --confirm-deployed --json
-     ```
-     Exits `13` with `REFERENCES_REMAIN` because `main` still contains `checkout_v3` even though the working tree has changed.
-2. **Update test, commit both files cleanly to `main`, verify dry-run vs live archive:**
+### Beat 5: Archive Safeguards & Honest Pre-Deploy Check (`2:10 – 2:35`)
+1. **Pre-deployment dry-run check BEFORE committing:**
    ```bash
-   # Replace stale checkout_v3 mock in tests/checkout.test.mjs & commit
-   git add src/checkout.ts tests/checkout.test.mjs
-   git commit -m "feat: graduate checkout_v3 winner B"
-
-   flaggrad archive checkout_v3 --ref main --dry-run --json      # exit 13 (DEPLOY_NOT_CONFIRMED)
-   flaggrad archive checkout_v3 --ref main --confirm-deployed --json  # exit 0 (archived: true)
+   flaggrad archive checkout_v3 --ref main --dry-run --json
    ```
-   Show the returned `scopeNote`: verifies the exact `main@<sha>` commit and explicitly states other repositories and runtime clients were not verified.
+   - Result: `exitCode: 13`, `error.code: "REFERENCES_REMAIN"`.
+   - *Key architectural point:* FlagGrad scans the committed git tree at `--ref main`, not just uncommitted working-tree edits. The user doesn't have to falsely attest `--confirm-deployed` to check whether code references remain!
+2. **Update test, commit to `main`, and verify deployment attestation:**
+   ```bash
+   # Update test to match graduated function and commit to main
+   cat > tests/checkout.test.mjs <<'EOF'
+   import test from "node:test";
+   import assert from "node:assert/strict";
+   import { renderCheckoutCta } from "../src/checkout.ts";
 
-### Scene 6 — Track 4 Agent Skill (`3:35 – 4:05`)
-- **Visual:** Show `skills/flaggrad-graduate/SKILL.md` (`52` lines, `578` est. tokens) alongside the recorded live transcript in `docs/live-skill-run.md` (or run an agent prompt in an isolated repo).
-- **Point out on screen:**
-  - All Flagsmith operations route exclusively through `flaggrad --json` (`~762` est. tokens total across all 6 workflow commands; never raw `flagsmith feature update`).
-  - Agent stops cleanly at **Checkpoint 1** (user approval before `plan apply`) and **Checkpoint 2** (deployment confirmation before `archive --confirm-deployed`).
+   test("renders graduated CTA", () => {
+     assert.match(renderCheckoutCta({ getValue: () => "", hasFeature: () => false }), /Complete Express Checkout/);
+   });
+   EOF
+   git add -A && git commit -m "feat: graduate checkout_v3 winner B"
 
-### Outro — Full Verification Gate (`4:05 – 4:15`)
-- **Command (inside `flaggrad`):**
-  ```bash
-  FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate
-  npm run status -- --e2e --strict
-  ```
-- Show final status line (`104 requirements | PASS=101 FAIL=0 BACKLOG=3 (with E2E)`), 12 captured live Flagsmith fixtures, property/differential `vm`/symlink security tests, and one-command `npm run seed:demo` reproducibility.
+   # Dry-run with references cleared requires deployment confirmation
+   flaggrad archive checkout_v3 --ref main --dry-run --json           # exit 13 (DEPLOY_NOT_CONFIRMED)
+
+   # Explicit human attestation of live deployment:
+   flaggrad archive checkout_v3 --ref main --confirm-deployed --json   # exit 0 (archived: true)
+   ```
+   - *Talking point:* Explain that FlagGrad cannot independently probe live production runtimes—`--confirm-deployed` is an explicit human attestation required before archiving the flag in Flagsmith.
+
+### Beat 6: Track 4 Agent Skill & Close (`2:35 – 2:55`)
+- **Visual:** Show `skills/flaggrad-graduate/SKILL.md` alongside the live transcript in `docs/live-skill-run.md`.
+- **Highlights:**
+  - Compact skill definition (`52` lines, `578` estimated tokens).
+  - All operations route through `flaggrad --json` (`~762` est. tokens total across all 6 commands; zero direct `flagsmith feature update` calls).
+  - Two mandatory human-in-the-loop checkpoints: **Checkpoint 1** (approval before `plan apply`) and **Checkpoint 2** (deployment confirmation before `archive --confirm-deployed`).
+- **Close:** Display the pre-run gate overlay (`Summary: 104 requirements | PASS=101 FAIL=0 BACKLOG=3 (with E2E)` from `FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate`) and project URL (`https://github.com/nikhil-r0/flaggrad`).

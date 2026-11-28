@@ -41,24 +41,6 @@ export function evaluateArchivePreconditions(
     };
   }
 
-  if (!input.confirmDeployed) {
-    return {
-      allowed: false,
-      refusalCode: "DEPLOY_NOT_CONFIRMED",
-      warnings,
-      scopeNote,
-    };
-  }
-
-  if (input.flag.archived === true || input.flag.archived === "unknown") {
-    return {
-      allowed: false,
-      refusalCode: "ALREADY_ARCHIVED",
-      warnings,
-      scopeNote,
-    };
-  }
-
   const isProtected =
     input.flag.tags.status === "unknown" ||
     input.flag.tags.tags.some(
@@ -73,6 +55,15 @@ export function evaluateArchivePreconditions(
     };
   }
 
+  if (input.flag.archived === true || input.flag.archived === "unknown") {
+    return {
+      allowed: false,
+      refusalCode: "ALREADY_ARCHIVED",
+      warnings,
+      scopeNote,
+    };
+  }
+
   if (
     input.scan.supportedRefs.length > 0 ||
     input.scan.uncertainRefs.length > 0 ||
@@ -81,6 +72,15 @@ export function evaluateArchivePreconditions(
     return {
       allowed: false,
       refusalCode: "REFERENCES_REMAIN",
+      warnings,
+      scopeNote,
+    };
+  }
+
+  if (!input.confirmDeployed) {
+    return {
+      allowed: false,
+      refusalCode: "DEPLOY_NOT_CONFIRMED",
       warnings,
       scopeNote,
     };

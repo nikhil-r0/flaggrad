@@ -42,6 +42,24 @@ describe("Archive Guard & Ref Verification (ARC-*)", () => {
     expect(res.refusalCode).toBe("DEPLOY_NOT_CONFIRMED");
   });
 
+  it("ARC-1 & ARC-2: pre-deploy check reports REFERENCES_REMAIN when references exist even without --confirm-deployed", () => {
+    const withRef = scanSources(
+      [{ path: "src/app.ts", content: "if (flagsmith.hasFeature('checkout_v3')) {}" }],
+      { flagKey: "checkout_v3" },
+    );
+    const res = evaluateArchivePreconditions({
+      flag: baseFlag(),
+      ref: "main",
+      commit: "abc123",
+      filesScanned: 1,
+      scan: withRef,
+      confirmDeployed: false,
+      repoVerified: true,
+    });
+    expect(res.allowed).toBe(false);
+    expect(res.refusalCode).toBe("REFERENCES_REMAIN");
+  });
+
   it("ARC-2: archive is refused while production OR test references remain", () => {
     const withTestRef = scanSources(
       [

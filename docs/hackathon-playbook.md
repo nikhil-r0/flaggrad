@@ -23,28 +23,20 @@ This playbook captures the high-leverage execution priorities, demo-recording gu
 1. **End-to-end before polish:** Verify `E2E-1..E2E-4` and `DEM-1` / `DEM-2` / `DEM-3` against live self-hosted Flagsmith (`http://localhost:8000`) before spending time on edge-case polish.
 2. **One-command self-hosted seed script:** Setting up a self-hosted Flagsmith experiment hits 5+ non-obvious API quirks (explicit environment creation, `PATCH`ing `mv-options` `key`, creating the `flagsmith_database` `WarehouseConnection`, versioned metric definitions, `string` vs `unicode` rollout types). Bundle a one-command seed script (e.g., `npm run seed:demo`) so any judge can spin up Docker Flagsmith and reproduce `DEM-1`, `DEM-2`, and `DEM-3` in under 2 minutes without hitting those setup traps.
 
-### Priority 2: Build Out `README.md` (What Judges Actually Read)
-Judges rarely read a 350-line `spec.md`—they evaluate from the **demo video**, **`README.md`**, and **whether they can run it locally**. Before submission, expand [README.md](../README.md) beyond a link index to include:
+### Priority 2: Built-Out `README.md` & Live Token Measurements (Completed)
+[README.md](../README.md) has been expanded and verified with:
 - **One-line pitch & core boundary:** FlagGrad does *not* pick winners; Flagsmith provides the evidence, humans pick the winner, and FlagGrad verifies safe code graduation.
 - **Architecture flow diagram:** Official `flagsmith` CLI v2+ + `GitRepo` → Pure Core (`scanner` → `codemod` → `readiness` → `plan` → `archive`) → `--json` CLI → Agent Skill.
 - **2-minute self-hosted quickstart:** `docker compose up -d` + one-command seed script + sample `graduate` / `plan apply` / `archive` commands.
 - **Supported-patterns & limitations table:** Exact supported AST shapes (`boolean_if`, `boolean_ternary`, `variant_ternary`), lexical-scope preservation, and `uncertain` / non-goal boundaries.
-- **"Real Flagsmith v2.295.2 quirks handled" callout:** Explicitly highlight:
-  - Host-scoped CLI auth (`FLAGSMITH_API_KEY_<host>_<port>`).
-  - Combining `flagsmith flag get` + raw project feature/tags APIs because `feature get` strips `tags` and `is_archived`.
-  - Handling `srm_p_value: null` post-rollout as `SRM_UNKNOWN` (`NEEDS_REVIEW`) instead of faking a green pass.
-
-### Priority 3: Track 4 Agent Skill Live Run & Token Count
-- Run `skills/flaggrad-graduate/SKILL.md` live against the self-hosted Flagsmith instance and a real sample repo:
-  1. Inspect experiment + `graduate --dry-run`.
-  2. Hit **Checkpoint 1** (show plan files, reasons, unverified assumptions) and **stop for user approval**.
-  3. Apply with `--approve <token>`, run tests, and stop at **Checkpoint 2** (confirm deployment before archival).
-  4. Run `archive --dry-run` → `archive --confirm-deployed` once deployed on `--ref`.
-- Record and display the **actual token count** of the live Agent Skill run (per §16 item 4 and `TOK-1` / `SKL-4`).
+- **"Real Flagsmith v2.295.2 quirks handled" callout:** Host-scoped CLI auth, project feature + tags API fallbacks, and honest `srm_p_value: null` handling.
+- **Track 4 Agent Skill live run & token count:** Measured live in [docs/live-skill-run.md](./live-skill-run.md) and documented with uncached input, cache-read input, and output tokens reported distinctly.
 
 ---
 
-## 3. Demo Recording Guardrails
+## 3. Canonical Demo Video Plan & Guardrails
+
+> **Canonical demo plan:** See [docs/demo-plan.md](./demo-plan.md) for the exact, scene-by-scene ~3-minute video recording script, reset commands, and timing cues. The summary below provides high-level guardrails.
 
 ### Turn `SRM_UNKNOWN` into a Demo Highlight (Not a Surprise)
 - Because Flagsmith `v2.295.2` sets the environment default to `100%` winner upon experiment completion (leaving `control` at `0%` expected share), `GET .../experiments/{id}/results/` emits `srm_p_value: null` while still returning valid variant counts and Bayesian inference (`lift`, `ci_low`, `ci_high`, `chance_to_win`).

@@ -15,6 +15,7 @@ function loadCaptured(filename: string): unknown {
 export interface FakeFlagsmithOptions {
   cliVersion?: string;
   experiment?: unknown;
+  experimentsById?: Record<string, unknown>;
   experimentResults?: unknown;
   feature?: unknown;
   featureList?: unknown;
@@ -84,6 +85,9 @@ export class FakeFlagsmithCli implements FlagsmithClient {
 
   async getExperiment(envKey: string, experimentId: string): Promise<unknown> {
     this.recordRead("getExperiment", envKey, experimentId);
+    if (this.opts.experimentsById && experimentId in this.opts.experimentsById) {
+      return structuredClone(this.opts.experimentsById[experimentId]);
+    }
     return structuredClone(this.opts.experiment ?? loadCaptured("experiment.json"));
   }
 

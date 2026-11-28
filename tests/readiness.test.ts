@@ -24,6 +24,14 @@ describe("Readiness Engine (RDY-*)", () => {
       expect(report.decision).toBe("BLOCKED");
       expect(report.reasons.map((r) => r.code)).toContain(expectedCode);
     }
+
+    const mismatch = evaluateReadiness(
+      makeReadyInput({
+        flag: { ...makeReadyInput().flag, name: "other_flag", id: 99 },
+      }),
+    );
+    expect(mismatch.decision).toBe("BLOCKED");
+    expect(mismatch.reasons.map((r) => r.code)).toContain("EXPERIMENT_FLAG_MISMATCH");
   });
 
   it("RDY-2: unavailable results yield BLOCKED (RESULTS_UNAVAILABLE)", () => {

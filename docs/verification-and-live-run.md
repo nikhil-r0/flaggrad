@@ -21,8 +21,8 @@ npm run status -- --e2e --strict
 | --- | --- | --- |
 | `npm run build` (`tsc -p tsconfig.json`) | **PASS** | Exit `0` |
 | `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit `0` |
-| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `9` files passed (`87 passed \| 3 todo (90)`), duration `16.32s` |
-| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `11.87s` |
+| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `9` files passed (`88 passed \| 3 todo (91)`), duration `10.32s` |
+| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `13.74s` |
 | `npm run status` (unit/integration) | **PASS** | `104 requirements \| PASS=97 FAIL=0 BACKLOG=7` (`E2E-*` excluded without `--e2e`) |
 | `npm run status -- --e2e --strict` | **PASS** | `104 requirements \| PASS=101 FAIL=0 BACKLOG=3 (with E2E)` — **101/101 P0 PASS** |
 

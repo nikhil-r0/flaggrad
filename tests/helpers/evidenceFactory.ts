@@ -21,6 +21,8 @@ export function makeReadyInput(
     },
     experiment: {
       id: "3",
+      featureId: 3,
+      featureName: "checkout_v3",
       status: "completed",
       variants: ["control", "B"],
       controlVariant: "control",

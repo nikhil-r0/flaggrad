@@ -69,6 +69,20 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
   };
 
   // 1. Experiment status checks (RDY-1)
+  if (
+    (input.experiment.featureName &&
+      input.flag.name &&
+      input.experiment.featureName !== input.flag.name) ||
+    (input.experiment.featureId &&
+      input.flag.id &&
+      input.experiment.featureId !== input.flag.id)
+  ) {
+    addReason("EXPERIMENT_FLAG_MISMATCH", "block", [
+      `flag: ${input.flag.name}`,
+      `experiment_feature: ${input.experiment.featureName ?? input.experiment.featureId}`,
+    ]);
+  }
+
   if (input.experiment.status === "not_found") {
     addReason("EXPERIMENT_NOT_FOUND", "block", [input.experiment.id]);
   } else if (input.experiment.status === "running") {

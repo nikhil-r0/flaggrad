@@ -90,6 +90,7 @@ Ranking, worst to best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < RE
 | Code | Severity | Raised when |
 |---|---|---|
 | `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUNNING` / `EXPERIMENT_STATUS_UNKNOWN` | block | Status is `not_found` / `running` / `unknown` |
+| `EXPERIMENT_FLAG_MISMATCH` | block | Experiment feature ID/name does not match the requested flag |
 | `RESULTS_UNAVAILABLE` | block | `resultsAvailable` is false |
 | `SRM_FAILED` | block | Flagsmith reports an SRM failure (`srm_p_value < 0.001`) when results are available |
 | `SAMPLE_INSUFFICIENT` | block | Flagsmith reports too little data (`inference[winner]` null, `< 50` identities per variant, or `< 5` conversions on occurrence metrics) |
@@ -113,7 +114,7 @@ Ranking, worst to best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < RE
 
 ### 5.3 Requirements
 
-- **RDY-1** [P0] Experiment `not_found`, `running` (`created`/`running`/`paused`) or `unknown` status each yield `BLOCKED` with the matching reason.
+- **RDY-1** [P0] Experiment `not_found`, `running` (`created`/`running`/`paused`) or `unknown` status, or an experiment whose feature mismatches the requested flag, each yield `BLOCKED` with the matching reason.
 - **RDY-2** [P0] Unavailable results yield `BLOCKED` (`RESULTS_UNAVAILABLE`).
 - **RDY-3** [P0] An SRM failure (`srm_p_value < 0.001`) yields `BLOCKED` (`SRM_FAILED`); `srm_p_value: null` with valid results payload and sufficient total exposures (`>= 100`) yields `SRM_UNKNOWN` (`NEEDS_REVIEW`, acknowledgeable); corrupt/missing results payload yields `RESULTS_UNAVAILABLE` (`BLOCKED`).
 - **RDY-4** [P0] Protected flags (three reserved tag names, case-insensitive, or any tag with `is_permanent: true`) yield `BLOCKED`.
@@ -263,6 +264,8 @@ Multi-file write strategy: snapshot original contents/modes of all target files,
 ## 9. Archive
 
 `archive <flag> --ref <ref> [--dry-run] [--confirm-deployed]` scans the content **at the git ref** (not the working tree) and re-fetches fresh Flagsmith flag metadata (`feature get`, `feature list --include-archived`) immediately before mutating.
+
+Precondition check order: (1) repository verified, (2) flag not protected, (3) flag not already archived, (4) zero references remain at requested ref, (5) deployment confirmed.
 
 Refusals: `DEPLOY_NOT_CONFIRMED`, `REFERENCES_REMAIN` (any supported, uncertain, **or test** reference), `PROTECTED_FLAG`, `ALREADY_ARCHIVED`, `NO_REPOSITORY_VERIFIED`. Text mentions are warnings.
 
