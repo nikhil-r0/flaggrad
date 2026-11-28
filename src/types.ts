@@ -321,7 +321,7 @@ export interface GraduationPlan {
 
 export interface RepoGateway {
   getHeadCommit(): Promise<string>;
-  isDirty(): Promise<boolean>;
+  isDirty(ignoredPaths?: string[]): Promise<boolean>;
   listWorkingTreeFiles(): Promise<SourceFileInput[]>;
   listRefFiles(ref: string): Promise<{ commit: string; files: SourceFileInput[] }>;
   readFile(relPath: string): Promise<string>;

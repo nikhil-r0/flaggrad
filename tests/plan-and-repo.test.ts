@@ -183,7 +183,12 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     const { plan } = makePlanFixture(repo);
     const token = plan.planHash.slice(0, 12);
 
-    // 1. Dirty working tree
+    // 0. FlagGrad artifacts (.flaggrad/ snapshots and applied plan file) do not trigger REPO_DIRTY
+    repo.writeFile(".flaggrad/evidence/3.json", "{}\n");
+    repo.writeFile("graduation-plan.json", JSON.stringify(plan) + "\n");
+    expect(await new GitRepo(repo.dir).isDirty(["graduation-plan.json"])).toBe(false);
+
+    // 1. Unrelated dirty working tree file STILL triggers REPO_DIRTY
     repo.writeFile("src/untracked.ts", "// dirty");
     const dirtyRes = await verifyAndApplyPlan({
       plan,

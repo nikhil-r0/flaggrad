@@ -96,4 +96,54 @@ describe("Live Self-Hosted Flagsmith E2E (E2E-*)", () => {
     expect(env.decision).toBeDefined();
     expect(env.decision).not.toBe("BLOCKED");
   });
+
+  it("E2E-4 & WIN-1: live Flagsmith variation where key !== value graduates getExperimentFlag via --winner rollout", async () => {
+    const cli = new FlagsmithCli({ apiUrl: API_URL, environment: PROD_ENV_KEY, project: "1" });
+    const rawList = (await cli.listExperiments(PROD_ENV_KEY)) as {
+      results?: Array<{ id: number; name: string }>;
+    };
+    const kdExp = rawList.results?.find((e) => e.name === "checkout_key_diff_test");
+    expect(kdExp, "Expected seeded checkout_key_diff_test experiment (run npm run seed:demo)").toBeDefined();
+
+    const repo = createTempRepo({
+      "src/checkout.ts": [
+        "export function renderExpress(flagsmith: any) {",
+        "  const flag = flagsmith.getExperimentFlag('checkout_key_diff');",
+        "  flagsmith.trackExposureEvent('checkout_key_diff', { value: flag?.value });",
+        "  flagsmith.trackEvent('checkout_completed', 1);",
+        "  return flag?.value === 'Express CTA' ? 'winner' : 'fallback';",
+        "}",
+      ].join("\n"),
+    });
+    repos.push(repo);
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_key_diff",
+        "--experiment",
+        String(kdExp!.id),
+        "--environment",
+        PROD_ENV_KEY,
+        "--winner",
+        "rollout",
+        "--include-diff",
+        "--dry-run",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), apiUrl: API_URL, projectId: "1" },
+    );
+
+    expect(grad.decision).toBeDefined();
+    expect(grad.decision).not.toBe("BLOCKED");
+    const addedLines = (grad.plan?.diff ?? [])
+      .join("\n")
+      .split("\n")
+      .filter((l) => l.startsWith("+ "))
+      .join("\n");
+    expect(addedLines).toContain("return 'winner';");
+    expect(addedLines).not.toContain("getExperimentFlag");
+    expect(addedLines).not.toContain("trackExposureEvent");
+    expect(grad.plan?.conversionEvents?.map((c) => c.eventName)).toContain("checkout_completed");
+  });
 });

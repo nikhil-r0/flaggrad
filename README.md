@@ -125,7 +125,7 @@ npm run verify:quickstart
 
 ## Supported Patterns & Explicit Limitations
 
-FlagGrad uses the TypeScript compiler AST (`typescript`) for `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, and `.cjs` files, preserves byte-exact untouched slices, and guarantees idempotency (`apply(apply(src)) === apply(src)`).
+FlagGrad uses the TypeScript compiler AST (`typescript`) for **TypeScript/JavaScript only** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, and `.cjs`), preserves byte-exact untouched slices, and guarantees idempotency (`apply(apply(src)) === apply(src)`). Server-side or mobile SDK calls in Python, Java, Go, Ruby, Dart, etc. are **out of scope** and left untouched.
 
 | Category | Handled / Behavior | What Stays Untouched (Explicit Non-Goals) |
 | --- | --- | --- |

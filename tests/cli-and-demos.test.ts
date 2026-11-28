@@ -434,7 +434,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(grad.plan?.diff).toBeUndefined();
   });
 
-  it("DEM-3 & CMD-16: official Experiment SDK app (getExperimentFlag + trackExposureEvent + trackEvent) graduates, preserves conversion call, and archives cleanly", async () => {
+  it("DEM-3 & CMD-16: official Experiment SDK app + in-repo snapshot & --out graduation-plan.json works without REPO_DIRTY and archives cleanly", async () => {
     const officialApp = [
       "export function renderCheckout(flagsmith: any) {",
       "  const flag = flagsmith.getExperimentFlag('checkout_v3');",
@@ -448,8 +448,25 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     const repo = createTempRepo({ "src/checkout.ts": officialApp });
     repos.push(repo);
     const cli = new FakeFlagsmithCli();
-    const outPath = path.join(os.tmpdir(), `flaggrad-sdk-${Date.now()}.json`);
 
+    // Run exact SKILL.md artifact sequence INSIDE the git repository:
+    // 1. Pre-completion snapshot with valid SRM -> .flaggrad/evidence/3.json inside repo
+    const preRes = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "tests/fixtures/captured/experiment-results.json"),
+        "utf8",
+      ),
+    ) as { data: { results: { payload: { srm_p_value: number | null } } } };
+    preRes.data.results.payload.srm_p_value = 0.44;
+    const preCli = new FakeFlagsmithCli({ experimentResults: preRes.data });
+
+    const snap = await runCliCommand(
+      ["experiment", "snapshot", "3", "--environment", "Qc5m7bw7NjVmdzsNnNpaF5", "--json"],
+      { flagsmith: preCli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(snap.exitCode).toBe(0);
+
+    // 2. graduate --out graduation-plan.json (inside repo root, untracked!)
     const grad = await runCliCommand(
       [
         "graduate",
@@ -461,9 +478,9 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--winner",
         "rollout",
         "--ack",
-        "SRM_UNKNOWN,RESULTS_NOT_FINAL",
+        "RESULTS_NOT_FINAL",
         "--out",
-        outPath,
+        "graduation-plan.json",
         "--json",
       ],
       { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
@@ -478,11 +495,12 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
       },
     ]);
 
+    // 3. plan apply graduation-plan.json succeeds cleanly despite untracked plan & .flaggrad/
     const apply = await runCliCommand(
       [
         "plan",
         "apply",
-        outPath,
+        "graduation-plan.json",
         "--approve",
         grad.plan!.token,
         "--json",
@@ -490,7 +508,6 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
       { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
     );
     expect(apply.exitCode).toBe(0);
-    fs.rmSync(outPath, { force: true });
     const updated = repo.readFile("src/checkout.ts");
     expect(updated).not.toContain("getExperimentFlag");
     expect(updated).not.toContain("trackExposureEvent");

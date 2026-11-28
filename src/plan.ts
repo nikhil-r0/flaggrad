@@ -13,6 +13,7 @@ import type {
   ReadinessReport,
   RepoGateway,
   ServedState,
+  SrmSnapshot,
   TagEvidence,
   VariationSpec,
 } from "./types.js";
@@ -299,6 +300,7 @@ function resolveEnvApiKeyAndLabel(
 async function fetchFreshEvidenceHash(
   plan: GraduationPlan,
   flagsmith: FlagsmithClient,
+  repo: RepoGateway,
 ): Promise<string> {
   const projectId = plan.instance.projectId;
   const rawEnvs = flagsmith.listProjectEnvironments
@@ -736,10 +738,19 @@ async function fetchFreshEvidenceHash(
           }),
         };
 
+  let snapshot: SrmSnapshot | null = null;
+  try {
+    const rawSnap = await repo.readFile(`.flaggrad/evidence/${plan.experimentId}.json`);
+    snapshot = JSON.parse(rawSnap) as SrmSnapshot;
+  } catch {
+    snapshot = null;
+  }
+
   return computeEvidenceHash({
     instance: plan.instance,
     flag,
     experiment,
+    snapshot,
     winner: plan.winner,
     environments,
     dependencies,
@@ -769,6 +780,7 @@ export interface ApplyPlanOptions {
   repo: RepoGateway;
   flagsmith: FlagsmithClient;
   now?: () => Date;
+  ignoreDirtyPaths?: string[];
   recomputeEvidenceHash?: () => Promise<string>;
   runVerify?: () => Promise<VerifyCallbackResult>;
 }
@@ -839,7 +851,7 @@ export async function verifyAndApplyPlan(
   // 5. Flagsmith drift check (PLN-4)
   const freshHash = options.recomputeEvidenceHash
     ? await options.recomputeEvidenceHash()
-    : await fetchFreshEvidenceHash(plan, flagsmith);
+    : await fetchFreshEvidenceHash(plan, flagsmith, repo);
   if (freshHash !== plan.evidenceHash) {
     return {
       ok: false,
@@ -850,7 +862,7 @@ export async function verifyAndApplyPlan(
   }
 
   // 6. Git repository state checks (PLN-5)
-  if (await repo.isDirty()) {
+  if (await repo.isDirty(options.ignoreDirtyPaths)) {
     return {
       ok: false,
       errorCode: "REPO_DIRTY",

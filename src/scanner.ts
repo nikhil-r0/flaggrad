@@ -334,10 +334,25 @@ export function scanSources(
 
     const handledLiterals = new Set<ts.Node>();
     const supportedExposureRanges: Array<{ start: number; end: number }> = [];
+    const tentativeExposures: Array<{
+      stmt: ts.ExpressionStatement;
+      ref: SupportedReference;
+      anchor: ts.Node;
+    }> = [];
+    const uncertainConditionAncestors = new Set<ts.Node>();
     const pendingBindings: Array<{
       decl: ts.VariableDeclaration;
       method: string;
     }> = [];
+
+    const hasUncertainAncestor = (node: ts.Node): boolean => {
+      let cur = node.parent;
+      while (cur) {
+        if (uncertainConditionAncestors.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
 
     const recordSupported = (ref: SupportedReference): void => {
       if (inTest) testRefs.push(ref);
@@ -356,6 +371,17 @@ export function scanSources(
       else uncertainRefs.push(finding);
     };
 
+    const markEnclosingBranchUncertain = (node: ts.Node): void => {
+      let cur = node.parent;
+      while (cur) {
+        if (ts.isIfStatement(cur) || ts.isConditionalExpression(cur)) {
+          uncertainConditionAncestors.add(cur);
+          break;
+        }
+        cur = cur.parent;
+      }
+    };
+
     const classifyConditionExpression = (
       targetExpr: ts.Node,
       anchorNode: ts.Node,
@@ -370,6 +396,7 @@ export function scanSources(
       if (valueKind === "boolean") {
         if (parent && ts.isIfStatement(parent) && parent.expression === topExpr) {
           if (!parent.elseStatement && statementEndsAbruptly(parent.thenStatement)) {
+            uncertainConditionAncestors.add(parent);
             recordUncertain(anchorNode, "early_return_form");
             return "uncertain";
           }
@@ -405,6 +432,7 @@ export function scanSources(
           ts.isPrefixUnaryExpression(parent) &&
           parent.operator === ts.SyntaxKind.ExclamationToken
         ) {
+          markEnclosingBranchUncertain(parent);
           recordUncertain(anchorNode, "negated_condition");
           return "uncertain";
         }
@@ -414,9 +442,11 @@ export function scanSources(
           (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
             parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
         ) {
+          markEnclosingBranchUncertain(parent);
           recordUncertain(anchorNode, "compound_condition");
           return "uncertain";
         }
+        markEnclosingBranchUncertain(anchorNode);
         recordUncertain(anchorNode, "unsupported_condition_shape");
         return "uncertain";
       }
@@ -547,18 +577,28 @@ export function scanSources(
                 );
               } else if (callInfo.kind === "exposure") {
                 const topExpr = walkUpAwaitAndParens(node);
-                if (topExpr.parent && ts.isExpressionStatement(topExpr.parent)) {
+                if (
+                  topExpr.parent &&
+                  ts.isExpressionStatement(topExpr.parent) &&
+                  !hasUncertainAncestor(topExpr.parent)
+                ) {
                   const stmtStart = topExpr.parent.getStart(sf);
                   const stmtEnd = topExpr.parent.getEnd();
-                  supportedExposureRanges.push({ start: stmtStart, end: stmtEnd });
-                  recordSupported({
+                  const expRef: SupportedReference = {
                     file: file.path,
                     line: lineNumberAt(sf, node.getStart(sf)),
                     kind: "exposure_tracking",
                     method: callInfo.method,
                     start: stmtStart,
                     end: stmtEnd,
+                  };
+                  supportedExposureRanges.push({ start: stmtStart, end: stmtEnd });
+                  tentativeExposures.push({
+                    stmt: topExpr.parent,
+                    ref: expRef,
+                    anchor: node,
                   });
+                  recordSupported(expRef);
                 } else {
                   recordUncertain(node, "unsupported_condition_shape");
                 }
@@ -715,6 +755,16 @@ export function scanSources(
           end: varStmt.getEnd(),
           bindingId,
         });
+      }
+    }
+
+    // Downgrade tentative exposure_tracking calls enclosed inside bound-variable uncertain branches
+    for (const exp of tentativeExposures) {
+      if (hasUncertainAncestor(exp.stmt)) {
+        const targetArr = inTest ? testRefs : supportedRefs;
+        const idx = targetArr.indexOf(exp.ref);
+        if (idx !== -1) targetArr.splice(idx, 1);
+        recordUncertain(exp.anchor, "unsupported_condition_shape");
       }
     }
   }

@@ -23,12 +23,14 @@ Complete this off-camera before pressing record so zero API keys appear on scree
 
 ### B. Independent Sample Repository (`/tmp/flaggrad-live-demo-app`)
 
-Prepare a clean standalone TypeScript repository outside `flaggrad` so judges see a migration on an independent codebase:
+Generate a clean standalone TypeScript/React sample application using **Flagsmith's own "Run an Experiment" setup prompt** (so the code reflects Flagsmith's real generated SDK calls — `getExperimentFlag` / `useExperiment`, `trackExposureEvent`, and `trackEvent` — rather than a hand-crafted stub), and initialize a clean git repo outside `flaggrad`:
 
 ```bash
 rm -rf /tmp/flaggrad-live-demo-app && mkdir -p /tmp/flaggrad-live-demo-app/src /tmp/flaggrad-live-demo-app/tests
 cd /tmp/flaggrad-live-demo-app
 git init -b main
+```
+*(Fallback reference snippet matching Flagsmith's official JS/TS experiment SDK shape if seeding offline without running an LLM prompt first:)*
 cat > package.json <<'EOF'
 {
   "name": "checkout-web-demo",
@@ -150,19 +152,19 @@ git add -A && git commit -m "init: sample app with checkout_v3 experiment"
      --environments "$FLAGSMITH_ENVIRONMENT,$FLAGGRAD_DEV_ENV" \
      --winner rollout \
      --ack ENV_DISAGREEMENT,SRM_UNKNOWN \
-     --out /tmp/graduation-plan.json --json
-   flaggrad plan report /tmp/graduation-plan.json --html /tmp/graduation-report.html --json
+     --out graduation-plan.json --json
+   flaggrad plan report graduation-plan.json --html /tmp/graduation-report.html --json
    ```
    Show the generated v2 plan (separation of `winner.key` vs. `winner.value` via `--winner rollout`, redacted `environmentId`, and 12-char approval token) plus the self-contained HTML decision report (`RPT-1`–`RPT-4`).
 2. **Prove tamper/approval safeguard (`exit 14`):**
    ```bash
-   flaggrad plan apply /tmp/graduation-plan.json --approve wrongtoken12 --json
+   flaggrad plan apply graduation-plan.json --approve wrongtoken12 --json
    ```
    Show `APPROVAL_MISMATCH` (`exit 14`) — zero disk modifications.
 3. **Apply with verification & atomic rollback check (`DEM-7`):**
-   Show that failing verification restores every modified file atomically before applying with the passing suite:
+   Note that `flaggrad plan apply` ignores untracked `.flaggrad/` snapshots and the `graduation-plan.json` file being applied, so the standard CLI/Skill flow works directly inside the repository without `REPO_DIRTY`:
    ```bash
-   flaggrad plan apply /tmp/graduation-plan.json --approve "<emitted-12-char-token>" --verify "npm test" --json
+   flaggrad plan apply graduation-plan.json --approve "<emitted-12-char-token>" --verify "npm test" --json
    git diff src/checkout.ts
    ```
    Highlight the AST transformation on Flagsmith's official Experiment SDK code:

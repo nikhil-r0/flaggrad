@@ -8,6 +8,7 @@ const execFileAsync = promisify(execFile);
 
 const IGNORED_DIRS = new Set([
   ".git",
+  ".flaggrad",
   "node_modules",
   "dist",
   "build",
@@ -108,9 +109,36 @@ export class GitRepo implements RepoGateway {
     return out.trim();
   }
 
-  async isDirty(): Promise<boolean> {
-    const out = await this.git(["status", "--porcelain"]);
-    return out.trim().length > 0;
+  async isDirty(ignoredPaths?: string[]): Promise<boolean> {
+    const out = await this.git([
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "-z",
+    ]);
+    if (!out) return false;
+    const ignoredSet = new Set(
+      (ignoredPaths ?? []).map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")),
+    );
+    const entries = out.split("\0").filter((e) => e.length > 0);
+    let skipNext = false;
+    for (const entry of entries) {
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      const status = entry.slice(0, 2);
+      if (status.startsWith("R") || status.startsWith("C")) {
+        skipNext = true;
+      }
+      const rel = entry.slice(3).replace(/\\/g, "/");
+      if (status === "??") {
+        if (rel === ".flaggrad" || rel.startsWith(".flaggrad/")) continue;
+        if (ignoredSet.has(rel)) continue;
+      }
+      return true;
+    }
+    return false;
   }
 
   async listWorkingTreeFiles(): Promise<SourceFileInput[]> {

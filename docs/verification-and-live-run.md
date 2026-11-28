@@ -19,35 +19,35 @@ npm run status -- --e2e --strict
 
 | Check / Suite | Result | Details |
 | --- | --- | --- |
-| `npm run verify:quickstart` | **PASS** | `3` test files passed (`20 passed \| 1 todo (21)`), duration `6.21s` |
+| `npm run verify:quickstart` | **PASS** | `3` test files passed (`20 passed \| 1 todo (21)`), duration `4.63s` |
 | `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit `0` |
-| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `15` passed \| `1` skipped (`tests/ring3-backlog.test.ts` all `todo`) (`127 passed \| 25 todo (152)`), duration `17.55s` |
-| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `17.56s` |
+| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `15` passed \| `1` skipped (`tests/ring3-backlog.test.ts` all `todo`) (`129 passed \| 25 todo (154)`), duration `15.40s` |
+| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`5 passed (5)`), duration `26.35s` |
 | `npm run status` (unit/integration) | **PASS** | `166 requirements \| PASS=137 FAIL=0 BACKLOG=29 (unit/integration only; pass --e2e to include E2E-*)` |
 | `npm run status -- --e2e --strict` | **PASS** | `166 requirements \| PASS=141 FAIL=0 BACKLOG=25 (with E2E)` — **141/141 P0 PASS** |
-| Live CLI smoke (`doctor` + `candidates`) | **PASS** | `flaggrad doctor --json` exited `0`; `flaggrad candidates --environment "$FLAGSMITH_ENVIRONMENT" --json` exited `0` (experiments `3`, `1`, `4`) |
+| Live CLI smoke (`doctor` + `candidates`) | **PASS** | `flaggrad doctor --json` exited `0`; `flaggrad candidates --environment "$FLAGSMITH_ENVIRONMENT" --json` exited `0` |
 
 ### Per-File Vitest Breakdown
 
 | Test File | Vitest Output | Duration | Coverage Scope |
 | --- | --- | ---: | --- |
-| `tests/plan-and-repo.test.ts` | `12 tests` (`12 passed`) | `1984ms` | Plan v2 canonical hashes, `PLN-11` expiry, `git` gateway, multi-file mode-preserving rollback, symlink/`../` guard |
-| `tests/verify.test.ts` | `4 tests \| 2 skipped` (`2 passed`) | `1488ms` | `VER-1`/`VER-2` sanitized runner + atomic restore on verification failure |
-| `tests/cli-and-demos.test.ts` | `11 tests` (`11 passed`) | `3848ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-7`, official Experiment SDK e2e |
-| `tests/archive.test.ts` | `8 tests` (`8 passed`) | `912ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/unknown-tag/archived refetch, call counts |
-| `tests/codemod.test.ts` | `17 tests` (`17 passed`) | `571ms` | Golden AST codemods, idempotency, Node `vm` differential semantic equivalence, `WIN-1..4`, `CMD-15`–`CMD-16` |
-| `tests/report.test.ts` | `3 tests` (`3 passed`) | `452ms` | `RPT-1`–`RPT-4` HTML & JSON graduation report generation + env key redaction (`SEC-5`) |
-| `tests/candidates.test.ts` | `3 tests \| 1 skipped` (`2 passed`) | `472ms` | `CND-1`–`CND-3` experiment candidate ranking & token budget |
-| `tests/doctor.test.ts` | `4 tests \| 1 skipped` (`3 passed`) | `666ms` | `DOC-1`–`DOC-3`, `DOC-5` warehouse connection check (`warehouse-connections/`) |
-| `tests/readiness.test.ts` | `25 tests \| 2 skipped` (`23 passed`) | `159ms` | Readiness rules (`RDY-1`–`RDY-25`), `fast-check` properties, `deepFreeze`, wording guard |
-| `tests/static-guardrails.test.ts` | `6 tests` (`6 passed`) | `140ms` | Pure-core isolation (`ADP-7`), no shell/eval (`SEC-4`), fixture scrubbing (`SEC-5`), no network calls (`SEC-6`) |
-| `tests/scanner.test.ts` | `16 tests \| 2 skipped` (`14 passed`) | `250ms` | TypeScript/JS AST flag detection, Experiment SDK (`SCN-17`/`SCN-18`), test-ref split, CRLF/Unicode |
-| `tests/flagsmith-adapter.test.ts` | `6 tests` (`6 passed`) | `178ms` | Host-scoped auth, CLI arg validation, `v2+` check, captured & negative sample/tag fixtures |
-| `tests/skill-and-traceability.test.ts` | `8 tests` (`8 passed`) | `66ms` | `SKL-1`–`SKL-7` validation + `TRC-1` full spec traceability |
-| `tests/release-hygiene.test.ts` | `5 tests` (`5 passed`) | `20ms` | `REL-1`–`REL-5` Compose stack, `CONTRIBUTING.md`, `SECURITY.md`, CI workflow, quickstart check |
-| `tests/winner-and-snapshot.test.ts` | `8 tests \| 1 skipped` (`7 passed`) | `157ms` | `WIN-1`–`WIN-4` variation key/value resolution & `SNP-1`–`SNP-3` SRM snapshot persistence |
+| `tests/plan-and-repo.test.ts` | `12 tests` (`12 passed`) | `1867ms` | Plan v2 hashes, `.flaggrad/` & `--out` dirty-check bypass, `PLN-11` expiry, `git` gateway, rollback |
+| `tests/codemod.test.ts` | `19 tests` (`19 passed`) | `1483ms` | Golden AST codemods, fail-closed early return, `fast-check` Experiment SDK properties, Node `vm` log equivalence |
+| `tests/cli-and-demos.test.ts` | `11 tests` (`11 passed`) | `2868ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-7`, in-repo snapshot + `--out` e2e |
+| `tests/verify.test.ts` | `4 tests \| 2 skipped` (`2 passed`) | `1163ms` | `VER-1`/`VER-2` sanitized runner + atomic restore on verification failure |
+| `tests/archive.test.ts` | `8 tests` (`8 passed`) | `825ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/unknown-tag/archived refetch, call counts |
+| `tests/candidates.test.ts` | `3 tests \| 1 skipped` (`2 passed`) | `485ms` | `CND-1`–`CND-3` experiment candidate ranking & token budget |
+| `tests/static-guardrails.test.ts` | `6 tests` (`6 passed`) | `127ms` | Pure-core isolation (`ADP-7`), no shell/eval (`SEC-4`), fixture scrubbing (`SEC-5`), no network calls (`SEC-6`) |
+| `tests/report.test.ts` | `3 tests` (`3 passed`) | `405ms` | `RPT-1`–`RPT-4` HTML & JSON graduation report generation + env key redaction (`SEC-5`) |
+| `tests/doctor.test.ts` | `4 tests \| 1 skipped` (`3 passed`) | `637ms` | `DOC-1`–`DOC-3`, `DOC-5` warehouse connection check (`warehouse-connections/`) |
+| `tests/readiness.test.ts` | `25 tests \| 2 skipped` (`23 passed`) | `151ms` | Readiness rules (`RDY-1`–`RDY-25`), `fast-check` properties, `deepFreeze`, wording guard |
+| `tests/scanner.test.ts` | `16 tests \| 2 skipped` (`14 passed`) | `134ms` | TypeScript/JS AST flag detection, Experiment SDK (`SCN-17`/`SCN-18`), test-ref split, CRLF/Unicode |
+| `tests/winner-and-snapshot.test.ts` | `8 tests \| 1 skipped` (`7 passed`) | `140ms` | `WIN-1`–`WIN-4` variation key/value resolution & `SNP-1`–`SNP-3` SRM snapshot persistence |
+| `tests/flagsmith-adapter.test.ts` | `6 tests` (`6 passed`) | `75ms` | Host-scoped auth, CLI arg validation, `v2+` check, captured & negative sample/tag fixtures |
+| `tests/skill-and-traceability.test.ts` | `8 tests` (`8 passed`) | `87ms` | `SKL-1`–`SKL-7` validation + `TRC-1` full spec traceability |
+| `tests/release-hygiene.test.ts` | `5 tests` (`5 passed`) | `24ms` | `REL-1`–`REL-5` Compose stack, `CONTRIBUTING.md`, `SECURITY.md`, CI workflow, quickstart check |
 | `tests/ring3-backlog.test.ts` | `16 tests \| 16 skipped` (`todo`) | — | Ring 3 `[P1]` backlog placeholders |
-| `tests/e2e/flagsmith.e2e.test.ts` | `4 tests` (`4 passed`) | `14895ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`) |
+| `tests/e2e/flagsmith.e2e.test.ts` | `5 tests` (`5 passed`) | `23972ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`, `WIN-1` `key !== value`) |
 
 ### Intentionally Deferred `P1` Backlog (`25` items across spec v2.0)
 

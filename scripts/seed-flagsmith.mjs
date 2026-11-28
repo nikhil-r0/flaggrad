@@ -131,6 +131,37 @@ async function main() {
     );
   }
 
+  let keyDiffFeat = feats.find((f) => f.name === "checkout_key_diff");
+  if (!keyDiffFeat) {
+    keyDiffFeat = await http(
+      "POST",
+      `/api/v1/projects/${project.id}/features/`,
+      {
+        name: "checkout_key_diff",
+        type: "MULTIVARIATE",
+        initial_value: "Control CTA",
+        default_enabled: true,
+        multivariate_options: [
+          { type: "unicode", string_value: "Express CTA", default_percentage_allocation: 50 },
+        ],
+      },
+      auth,
+    );
+    const kdVid = keyDiffFeat.multivariate_options[0].id;
+    await http(
+      "PATCH",
+      `/api/v1/projects/${project.id}/features/${keyDiffFeat.id}/mv-options/${kdVid}/`,
+      {
+        key: "variant_express",
+        type: "unicode",
+        string_value: "Express CTA",
+        default_percentage_allocation: 50,
+        feature: keyDiffFeat.id,
+      },
+      auth,
+    );
+  }
+
   const conns = listOf(
     await http("GET", `/api/v1/environments/${prod.api_key}/warehouse-connections/`, undefined, auth),
   );
@@ -241,6 +272,53 @@ async function main() {
   console.log(`  export FLAGGRAD_E2E_EXPERIMENT_ID=${exp.id}`);
   if (protectedExp) {
     console.log(`  export FLAGGRAD_PROTECTED_EXPERIMENT_ID=${protectedExp.id}`);
+  }
+
+  let keyDiffExp = exps.find((x) => x.name === "checkout_key_diff_test");
+  if (!keyDiffExp && keyDiffFeat?.multivariate_options?.[0]?.id) {
+    const kdVid = keyDiffFeat.multivariate_options[0].id;
+    keyDiffExp = await http(
+      "POST",
+      `/api/v1/environments/${prod.api_key}/experiments/`,
+      {
+        feature: keyDiffFeat.id,
+        name: "checkout_key_diff_test",
+        hypothesis: "Express CTA (key=variant_express) wins checkout conversions.",
+        metrics: [{ metric: metric.id, expected_direction: "increase" }],
+        experiment_rollout: {
+          enabled: true,
+          rollout_percentage: 100,
+          feature_state_value: { type: "string", value: "Control CTA" },
+          multivariate_feature_state_values: [
+            { multivariate_feature_option: kdVid, percentage_allocation: 50 },
+          ],
+        },
+      },
+      auth,
+    );
+    await http("POST", `/api/v1/environments/${prod.api_key}/experiments/${keyDiffExp.id}/start/`, {}, auth);
+    await new Promise((r) => setTimeout(r, 1500));
+    const nowMs = Date.now() - 200;
+    const events = [];
+    for (let i = 0; i < 100; i++) {
+      events.push({ event: "$flag_exposure", feature_name: "checkout_key_diff", identifier: `kd_c_${i}`, value: "control", timestamp: nowMs + i });
+      if (i < 20) events.push({ event: "checkout_completed", identifier: `kd_c_${i}`, timestamp: nowMs + 120 + i });
+      events.push({ event: "$flag_exposure", feature_name: "checkout_key_diff", identifier: `kd_e_${i}`, value: "variant_express", timestamp: nowMs + i });
+      if (i < 45) events.push({ event: "checkout_completed", identifier: `kd_e_${i}`, timestamp: nowMs + 120 + i });
+    }
+    await http("POST", "/api/v1/events/", { events }, { "X-Environment-Key": prod.api_key });
+    await new Promise((r) => setTimeout(r, 1500));
+    await http("POST", `/api/v1/environments/${prod.api_key}/experiments/${keyDiffExp.id}/results/refresh/`, {}, auth);
+    await new Promise((r) => setTimeout(r, 2500));
+    keyDiffExp = await http(
+      "POST",
+      `/api/v1/environments/${prod.api_key}/experiments/${keyDiffExp.id}/complete/`,
+      { rollout_decision: "variant", rollout_variant: kdVid },
+      auth,
+    );
+  }
+  if (keyDiffExp) {
+    console.log(`  export FLAGGRAD_KEY_DIFF_EXPERIMENT_ID=${keyDiffExp.id}`);
   }
 }
 

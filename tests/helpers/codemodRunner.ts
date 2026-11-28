@@ -31,12 +31,18 @@ export function assertValidSyntax(file: string, source: string): void {
   expect(diags, `Syntax diagnostics in ${file}`).toEqual([]);
 }
 
+interface VmEvalResult {
+  exportsObj: Record<string, unknown>;
+  exposureCalls: Array<{ key: string; opts?: unknown }>;
+  conversionCalls: Array<{ event: string; value?: unknown }>;
+}
+
 function evaluateModule(
   file: string,
   source: string,
   flagKey: string,
   winner: Winner,
-): Record<string, unknown> {
+): VmEvalResult {
   const transpiled = ts.transpileModule(source, {
     fileName: file,
     compilerOptions: {
@@ -49,6 +55,8 @@ function evaluateModule(
 
   const exportsObj: Record<string, unknown> = {};
   const moduleObj = { exports: exportsObj };
+  const exposureCalls: Array<{ key: string; opts?: unknown }> = [];
+  const conversionCalls: Array<{ event: string; value?: unknown }> = [];
 
   const stubFlagsmith = {
     hasFeature: (k: string) =>
@@ -59,20 +67,26 @@ function evaluateModule(
       k === flagKey && winner.kind === "variant" ? winner.value : null,
     getFeatureValue: (k: string) =>
       k === flagKey && winner.kind === "variant" ? winner.value : null,
-    getExperimentFlag: (k: string) =>
-      k !== flagKey
-        ? { enabled: false, value: null, variant: null }
-        : winner.kind === "boolean"
-          ? { enabled: winner.enabled, value: null, variant: null }
-          : { enabled: true, value: winner.value, variant: winner.key },
-    useExperiment: (k: string) =>
-      k !== flagKey
-        ? { enabled: false, value: null, variant: null }
-        : winner.kind === "boolean"
-          ? { enabled: winner.enabled, value: null, variant: null }
-          : { enabled: true, value: winner.value, variant: winner.key },
-    trackExposureEvent: () => {},
-    trackEvent: () => {},
+    getExperimentFlag: (k: string) => {
+      exposureCalls.push({ key: k });
+      if (k !== flagKey) return { enabled: false, value: null, variant: null };
+      return winner.kind === "boolean"
+        ? { enabled: winner.enabled, value: null, variant: null }
+        : { enabled: true, value: winner.value, variant: winner.key };
+    },
+    useExperiment: (k: string) => {
+      exposureCalls.push({ key: k });
+      if (k !== flagKey) return { enabled: false, value: null, variant: null };
+      return winner.kind === "boolean"
+        ? { enabled: winner.enabled, value: null, variant: null }
+        : { enabled: true, value: winner.value, variant: winner.key };
+    },
+    trackExposureEvent: (k: string, opts?: unknown) => {
+      exposureCalls.push({ key: k, ...(opts !== undefined ? { opts } : {}) });
+    },
+    trackEvent: (event: string, value?: unknown) => {
+      conversionCalls.push({ event, ...(value !== undefined ? { value } : {}) });
+    },
   };
 
   const sandbox = {
@@ -93,7 +107,44 @@ function evaluateModule(
   };
 
   vm.runInNewContext(transpiled.outputText, sandbox, { filename: file });
-  return moduleObj.exports;
+  return { exportsObj: moduleObj.exports, exposureCalls, conversionCalls };
+}
+
+export function verifyVmEquivalence(params: {
+  file: string;
+  before: string;
+  after: string;
+  flagKey: string;
+  winner: Winner;
+  entryExport: string;
+  argMatrix: unknown[][];
+}): void {
+  const orig = evaluateModule(params.file, params.before, params.flagKey, params.winner);
+  const next = evaluateModule(params.file, params.after, params.flagKey, params.winner);
+  const origFn = orig.exportsObj[params.entryExport] as (...args: unknown[]) => unknown;
+  const nextFn = next.exportsObj[params.entryExport] as (...args: unknown[]) => unknown;
+  expect(typeof origFn).toBe("function");
+  expect(typeof nextFn).toBe("function");
+
+  for (const args of params.argMatrix) {
+    orig.exposureCalls.length = 0;
+    orig.conversionCalls.length = 0;
+    next.exposureCalls.length = 0;
+    next.conversionCalls.length = 0;
+
+    const origOut = origFn(...args);
+    const nextOut = nextFn(...args);
+    expect(nextOut).toEqual(origOut);
+
+    // Conversion analytics must remain 100% identical (CMD-16)
+    expect(next.conversionCalls).toEqual(orig.conversionCalls);
+
+    // Excluding removed exposures for the graduated flagKey, remaining exposure calls must match
+    const origNonGraduatedExposures = orig.exposureCalls.filter(
+      (e) => e.key !== params.flagKey,
+    );
+    expect(next.exposureCalls).toEqual(origNonGraduatedExposures);
+  }
 }
 
 export function runGoldenCodemodCase(c: GoldenCodemodCase): void {
@@ -120,15 +171,14 @@ export function runGoldenCodemodCase(c: GoldenCodemodCase): void {
 
   // CMD-9: differential semantic equivalence in Node vm
   if (c.entryExport && c.argMatrix) {
-    const origExports = evaluateModule(c.file, c.input, c.flagKey, c.winner);
-    const nextExports = evaluateModule(c.file, first.output, c.flagKey, c.winner);
-    const origFn = origExports[c.entryExport] as (...args: unknown[]) => unknown;
-    const nextFn = nextExports[c.entryExport] as (...args: unknown[]) => unknown;
-    expect(typeof origFn).toBe("function");
-    expect(typeof nextFn).toBe("function");
-
-    for (const args of c.argMatrix) {
-      expect(nextFn(...args)).toEqual(origFn(...args));
-    }
+    verifyVmEquivalence({
+      file: c.file,
+      before: c.input,
+      after: first.output,
+      flagKey: c.flagKey,
+      winner: c.winner,
+      entryExport: c.entryExport,
+      argMatrix: c.argMatrix,
+    });
   }
 }

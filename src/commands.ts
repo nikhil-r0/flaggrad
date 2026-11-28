@@ -862,6 +862,14 @@ export async function runCliCommand(
       const verifyCwd =
         deps.repoRoot ??
         ((deps.repo as { root?: string }).root ?? process.cwd());
+      const absPlanPath = path.resolve(verifyCwd, parsed.planFile);
+      const relPlanPath = path
+        .relative(path.resolve(verifyCwd), absPlanPath)
+        .replace(/\\/g, "/");
+      const ignoreDirtyPaths =
+        relPlanPath && !relPlanPath.startsWith("..") && !path.isAbsolute(relPlanPath)
+          ? [relPlanPath]
+          : undefined;
 
       const res = await verifyAndApplyPlan({
         plan,
@@ -869,6 +877,7 @@ export async function runCliCommand(
         repo: deps.repo,
         flagsmith: deps.flagsmith,
         now: clock,
+        ...(ignoreDirtyPaths ? { ignoreDirtyPaths } : {}),
         ...(parsed.verify !== undefined
           ? {
               runVerify: () =>
