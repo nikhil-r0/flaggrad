@@ -65,7 +65,8 @@ This document records the end-to-end execution of [`skills/flaggrad-graduate/SKI
 
 | Artifact / Command | Exit Code | Compact JSON Chars | Pretty JSON Chars | Est. Tokens (`ceil(chars/4)`) | Budget (`spec.md`) |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `skills/flaggrad-graduate/SKILL.md` | — | `2,312` chars (`52` lines) | — | `578` | `<= 300` lines, `<= 2,500` tokens (`SKL-4`) |
+| `skills/flaggrad-graduate/SKILL.md` (at v1.1 run) | — | `2,312` chars (`52` lines) | — | `578` | `<= 300` lines, `<= 2,500` tokens (`SKL-4`) |
+| `skills/flaggrad-graduate/SKILL.md` (current v2.0) | — | `3,078` chars (`62` lines) | — | `770` | `<= 300` lines, `<= 2,500` tokens (`SKL-4`) |
 | `flaggrad experiment inspect 4 --json` | `0` | `411` | `493` | `103` | `<= 1,500` chars (`TOK-1`) |
 | `flaggrad graduate ... --dry-run --json` | `11` | `722` | `890` | `181` | `<= 3,000` chars (`TOK-1`) |
 | `flaggrad graduate ... --out graduation-plan.json --json` | `0` | `763` | `935` | `191` | `<= 3,000` chars (`TOK-1`) |
