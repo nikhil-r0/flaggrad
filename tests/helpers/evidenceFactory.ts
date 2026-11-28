@@ -15,7 +15,7 @@ export function makeReadyInput(
       name: "checkout_v3",
       type: "multivariate",
       archived: false,
-      tags: [],
+      tags: { status: "verified", tags: [] },
       variants: ["control", "B"],
       controlValue: "control",
     },

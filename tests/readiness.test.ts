@@ -54,7 +54,7 @@ describe("Readiness Engine (RDY-*)", () => {
     expect(unknown.reasons.map((r) => r.code)).toContain("SRM_UNKNOWN");
   });
 
-  it("RDY-4: protected tags (case-insensitive names or isPermanent) yield BLOCKED", () => {
+  it("RDY-4: protected tags (case-insensitive names, isPermanent, or unknown metadata) yield BLOCKED", () => {
     for (const tag of [
       { id: 1, label: "Protected", isPermanent: false },
       { id: 2, label: "DoNotDelete", isPermanent: false },
@@ -62,11 +62,24 @@ describe("Readiness Engine (RDY-*)", () => {
       { id: 4, label: "critical-billing", isPermanent: true },
     ]) {
       const report = evaluateReadiness(
-        makeReadyInput({ flag: { ...makeReadyInput().flag, tags: [tag] } }),
+        makeReadyInput({
+          flag: { ...makeReadyInput().flag, tags: { status: "verified", tags: [tag] } },
+        }),
       );
       expect(report.decision).toBe("BLOCKED");
       expect(report.reasons.map((r) => r.code)).toContain("PROTECTED_FLAG");
     }
+
+    const unknownTags = evaluateReadiness(
+      makeReadyInput({
+        flag: {
+          ...makeReadyInput().flag,
+          tags: { status: "unknown", reason: "unreadable_tag_catalog" },
+        },
+      }),
+    );
+    expect(unknownTags.decision).toBe("BLOCKED");
+    expect(unknownTags.reasons.map((r) => r.code)).toContain("PROTECTED_FLAG");
   });
 
   it("RDY-5: missing or invalid winner yields BLOCKED including boolean winner on variant experiment", () => {
@@ -175,17 +188,17 @@ describe("Readiness Engine (RDY-*)", () => {
     expect(withUnknown.reasons.map((r) => r.code)).toContain("ENV_STATE_UNKNOWN");
   });
 
-  it("RDY-11: conflicting or uninspectable segment overrides yield review reasons", () => {
+  it("RDY-11: present or uninspectable segment overrides yield review reasons", () => {
     const base = makeReadyInput();
-    const conflict = evaluateReadiness({
+    const present = evaluateReadiness({
       ...base,
       environments: [
-        { ...base.environments[0]!, segmentOverrides: "conflict" },
+        { ...base.environments[0]!, segmentOverrides: "present" },
         base.environments[1]!,
       ],
     });
-    expect(conflict.decision).toBe("NEEDS_REVIEW");
-    expect(conflict.reasons.map((r) => r.code)).toContain("SEGMENT_OVERRIDE_CONFLICT");
+    expect(present.decision).toBe("NEEDS_REVIEW");
+    expect(present.reasons.map((r) => r.code)).toContain("SEGMENT_OVERRIDES_PRESENT");
 
     const unknown = evaluateReadiness({
       ...base,
@@ -327,6 +340,13 @@ describe("Readiness Engine (RDY-*)", () => {
   it("RDY-18: fail-closed property — any unknown/unenumerated token never yields READY_FOR_CODEMOD", () => {
     const mutations: Array<(i: ReadinessInput) => ReadinessInput> = [
       (i) => ({ ...i, flag: { ...i.flag, archived: "unknown" } }),
+      (i) => ({
+        ...i,
+        flag: {
+          ...i.flag,
+          tags: { status: "unknown", reason: "unreadable_tag_catalog" },
+        },
+      }),
       (i) => ({ ...i, experiment: { ...i.experiment, status: "unknown" } }),
       (i) => ({ ...i, experiment: { ...i.experiment, srm: "unknown" } }),
       (i) => ({ ...i, experiment: { ...i.experiment, sample: "unknown" } }),

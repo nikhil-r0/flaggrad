@@ -80,7 +80,10 @@ describe("Flagsmith Adapter, Normalizers & Security (ADP-*, SEC-*)", () => {
       loadCaptured("feature-protected-api.json"),
       loadCaptured("project-tags.json"),
     );
-    expect(protFlag.tags[0]?.isPermanent).toBe(true);
+    expect(protFlag.tags.status).toBe("verified");
+    if (protFlag.tags.status === "verified") {
+      expect(protFlag.tags.tags[0]?.isPermanent).toBe(true);
+    }
 
     const deps = normalizeDependencies(loadCaptured("dependents.json"));
     expect(deps).toEqual({ status: "none" });
@@ -100,10 +103,87 @@ describe("Flagsmith Adapter, Normalizers & Security (ADP-*, SEC-*)", () => {
     });
     expect(disabledMv.served).not.toEqual({ kind: "variant", value: "B" });
 
+    // Segment overrides present (> 0) map to "present" rather than assuming conflict
+    const withSegOverride = normalizeEnvironmentFlag("staging", {
+      feature: "checkout_v3",
+      type: "multivariate",
+      enabled: true,
+      segment_overrides: 2,
+      identity_overrides: 0,
+      variants: [{ id: 2, value: "B", weight: 100, key: "B" }],
+    });
+    expect(withSegOverride.segmentOverrides).toBe("present");
+
     // Corrupt/null inputs degrade safely without throwing
     expect(() => normalizeExperiment(null, null)).not.toThrow();
     expect(normalizeExperiment(null, null).status).toBe("unknown");
     expect(normalizeDependencies(null).status).toBe("unknown");
+  });
+
+  it("ADP-5 (negative cases): missing/null winner inference, <5 occurrence conversions, missing variant stats, <50 identities, and unknown tags fail closed", () => {
+    const baseExp = loadCaptured("experiment.json") as Record<string, unknown>;
+    const baseRes = loadCaptured("experiment-results.json") as {
+      results: { payload: { metrics: Array<Record<string, unknown>> } };
+    };
+
+    // 1. Missing inference object -> sample: "unknown"
+    const missingInf = structuredClone(baseRes);
+    delete missingInf.results.payload.metrics[0]!.inference;
+    expect(normalizeExperiment(baseExp, missingInf, "B").sample).toBe("unknown");
+
+    // 2. Null inference specifically for selected winner -> sample: "insufficient"
+    const nullWinnerInf = structuredClone(baseRes);
+    nullWinnerInf.results.payload.metrics[0]!.inference = {
+      B: null,
+      control: { lift: 1.1 },
+    };
+    expect(normalizeExperiment(baseExp, nullWinnerInf, "B").sample).toBe("insufficient");
+
+    // 3. Fewer than 5 conversions on occurrence metric -> sample: "insufficient"
+    const lowConv = structuredClone(baseRes);
+    const lowVariants = lowConv.results.payload.metrics[0]!.variants as Record<
+      string,
+      Record<string, unknown>
+    >;
+    lowVariants.B!.sum = 4;
+    expect(normalizeExperiment(baseExp, lowConv, "B").sample).toBe("insufficient");
+
+    // 4. Missing variant statistics -> sample: "unknown"
+    const missingVarStats = structuredClone(baseRes);
+    const partialStats = missingVarStats.results.payload.metrics[0]!.variants as Record<
+      string,
+      unknown
+    >;
+    delete partialStats.B;
+    expect(normalizeExperiment(baseExp, missingVarStats, "B").sample).toBe("unknown");
+
+    // 5. Insufficient identities (< 50) -> sample: "insufficient"
+    const lowIdentities = structuredClone(baseRes);
+    const smallVariants = lowIdentities.results.payload.metrics[0]!.variants as Record<
+      string,
+      Record<string, unknown>
+    >;
+    smallVariants.B!.n = 49;
+    expect(normalizeExperiment(baseExp, lowIdentities, "B").sample).toBe("insufficient");
+
+    // 6. Unreadable tag catalog / unresolved tag ID / omitted tags -> tags.status: "unknown"
+    const unresolvedTagId = normalizeFlag(
+      { id: 3, name: "checkout_v3", type: "MULTIVARIATE", is_archived: false, tags: [99] },
+      { results: [] },
+    );
+    expect(unresolvedTagId.tags.status).toBe("unknown");
+
+    const badCatalog = normalizeFlag(
+      { id: 3, name: "checkout_v3", type: "MULTIVARIATE", is_archived: false, tags: [1] },
+      { detail: "error" },
+    );
+    expect(badCatalog.tags.status).toBe("unknown");
+
+    const omittedTags = normalizeFlag(
+      { id: 3, name: "checkout_v3", type: "MULTIVARIATE", is_archived: false },
+      { results: [] },
+    );
+    expect(omittedTags.tags.status).toBe("unknown");
   });
 
   it("SEC-1 & SEC-2: redacts all secret patterns including host-scoped FLAGSMITH_API_KEY_*", () => {

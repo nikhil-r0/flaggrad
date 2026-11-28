@@ -109,12 +109,12 @@ FlagGrad uses the TypeScript compiler AST (`typescript`) for both `.ts`/`.tsx` a
 
 | Category | Handled / Behavior | What Stays Untouched (Explicit Non-Goals) |
 | --- | --- | --- |
-| `boolean_if` | `if (hasFeature("flag")) { ... } else { ... }`, negated forms, `getBoolean(...)`, `.enabled` | Dynamic flag keys (`hasFeature(varName)`), aliased/destructured SDK bindings (`const hf = client.hasFeature`) -> flagged `uncertain` |
-| `boolean_ternary` | `hasFeature("flag") ? a : b`, plus JSX `{cond ? <A /> : <B />}` container unwrapping | Multi-statement blocks requiring side-effect reordering -> flagged `uncertain` |
-| `variant_ternary` | `getValue("flag") === "winner" ? a : b` (`!==`, strict/loose) and `winner=control` rollbacks | Complex `switch`/nested dispatch tables outside single-flag checks -> flagged `uncertain` |
+| `boolean_if` | `if (client.hasFeature("flag")) { ... } [else ...]` and `if (client.isFeatureEnabled("flag")) { ... } [else ...]` | Negated conditions (`!hasFeature("flag")`, flagged `negated_condition`), compound `&&`/`||` (`compound_condition`), bare assignments (`unsupported_condition_shape`), early returns without `else` (`early_return_form`), aliased/dynamic keys -> left untouched |
+| `boolean_ternary` | `client.hasFeature("flag") ? A : B` and `client.isFeatureEnabled("flag") ? A : B`, plus JSX `{cond ? <A /> : <B />}` container unwrapping | Dynamic keys (`hasFeature(varName)`), custom methods not configured via options, or compound conditions -> flagged `uncertain` |
+| `variant_ternary` | `client.getValue("flag") === "winner" ? A : B` (strict `===` / `!==` only) and `getFeatureValue(...)`, including `--winner control` rollbacks | Loose `==`/`!=`, `switch` statements, and nested dispatch tables -> left untouched (`uncertain`) |
 | Lexical scoping | Preserves `{ ... }` block wrappers when `const`, `let`, `class`, or `function` declarations exist inside the kept branch | Cross-file macro expansion or `eval` patterns -> flagged `uncertain` |
 | Parse safety | Syntax errors detected via TypeScript `parseDiagnostics` emit `unparseable_file` instead of guessing partial AST edits | Broken/unparseable source files |
-| Test files | Flag references in `*.test.*`, `*.spec.*`, `tests/`, `__tests__/` are recorded under `affectedTests` | Test code is **never** mutated automatically (`TEST_REFERENCES_REMAIN` prompts human/agent review) |
+| Test files | Flag references in `*.test.*`, `*.spec.*`, `tests/`, `__tests__/` are recorded under `affectedTests` | Test code is **never** mutated automatically (test references still block `archive` under `REFERENCES_REMAIN`) |
 
 ---
 
@@ -142,7 +142,7 @@ Executed live against self-hosted Flagsmith `v2.295.2` on isolated experiment `4
 
 - **Skill size (`SKL-4`):** `52` lines, `2,312` chars (`578` estimated tokens — budget `<= 300` lines / `<= 2,500` tokens).
 - **CLI JSON payload size (`TOK-1`):** `411` chars for `experiment inspect`, `722` chars for `graduate --dry-run`, `763` chars for `graduate --out`, `250` chars for `plan apply`, `563` chars for `archive --dry-run`, and `332` chars for `archive --confirm-deployed` (`3,041` compact chars total across all 6 steps; limits are `<= 1,500` chars inspect / `<= 3,000` chars graduate).
-- **Full subagent session (`gemini-4-hydrogen-high`, `32` planner turns):** `89,311` uncached input tokens, `501,435` cache-read input tokens, `10,205` output tokens (`29,498` final turn context = `3,463` uncached + `26,035` cache-read).
+- **Full subagent session (`gemini-4-hydrogen-high`, `32` planner turns):** `89,311` uncached input tokens, `501,435` cache-read input tokens, and `10,205` output tokens across the full multi-turn transcript (with prompt caching; final turn context window = `29,498` tokens).
 
 ---
 
@@ -163,6 +163,8 @@ npm run status -- --e2e --strict
 
 - [spec.md](./spec.md) — frozen `v1.1` engineering specification and requirement contract
 - [AGENTS.md](./AGENTS.md) — agent working contract, architecture boundaries, and verification checklist
+- [docs/demo-plan.md](./docs/demo-plan.md) — step-by-step live demo and video recording plan
+- [docs/verification-and-live-run.md](./docs/verification-and-live-run.md) — full gate results and Track 4 live execution summary
 - [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) — live Flagsmith `v2.295.2` + CLI `v2.0.0` integration findings
 - [docs/live-skill-run.md](./docs/live-skill-run.md) — Track 4 Agent Skill live trace and measured token metrics
 - [docs/architecture-decisions.md](./docs/architecture-decisions.md) — `v1` -> `v1.1` spec corrections

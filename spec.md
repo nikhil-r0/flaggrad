@@ -104,12 +104,12 @@ Ranking, worst to best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < RE
 | `SRM_UNKNOWN` | review | Results payload is valid and total exposures ≥ 100, but `payload.srm_p_value` is `null` (observed in Flagsmith 2.295.2 after completion rolls out 100% to winner or on segment-only splits); missing/corrupt results payload still yields `RESULTS_UNAVAILABLE` (`block`) |
 | `ENV_DISAGREEMENT` | review | A relevant environment's `served` value ≠ the winner key (`on`/`off`/variant), including `split` |
 | `ENV_STATE_UNKNOWN` | review | `served` is `unknown` |
-| `SEGMENT_OVERRIDE_CONFLICT` / `SEGMENT_OVERRIDES_UNKNOWN` | review | Conflicting segment overrides / could not inspect |
+| `SEGMENT_OVERRIDES_PRESENT` / `SEGMENT_OVERRIDES_UNKNOWN` | review | Segment overrides present (not compared against winner) / could not inspect |
 | `IDENTITY_OVERRIDES_NOT_ENUMERATED` / `IDENTITY_OVERRIDES_PRESENT` | review | Not enumerated / enumerated with count > 0 |
 | `DEPENDENTS_PRESENT` / `DEPENDENCIES_UNKNOWN` | review | Other features depend on this flag / could not inspect |
 | `UNCERTAIN_REFERENCES` | review | Any uncertain production reference for this flag (including codemod-skipped ones) |
 
-`ENV_DISAGREEMENT`, `SEGMENT_OVERRIDE_CONFLICT` etc. aggregate details (environment keys) in one reason entry. Reasons are sorted block-first, then by code. Reports always carry **notes**: the verified scope (`ref@commit`), `results.as_of` / `is_final` freshness, any repository-wide `unresolved_dynamic_flag_access` limitations, and (when applicable) that Feature Health was `not_checked`. Report text never says "safe to delete/remove".
+`ENV_DISAGREEMENT`, `SEGMENT_OVERRIDES_PRESENT` etc. aggregate details (environment keys) in one reason entry. Reasons are sorted block-first, then by code. Reports always carry **notes**: the verified scope (`ref@commit`), `results.as_of` / `is_final` freshness, any repository-wide `unresolved_dynamic_flag_access` limitations, and (when applicable) that Feature Health was `not_checked`. Report text never says "safe to delete/remove".
 
 ### 5.3 Requirements
 
@@ -123,7 +123,7 @@ Ranking, worst to best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < RE
 - **RDY-8** [P0] Zero supported and zero uncertain production references yields `BLOCKED` (`NO_CODE_REFERENCES`); uncertain-only references with zero supported transforms yield `BLOCKED` (`NO_APPLICABLE_CODEMOD`).
 - **RDY-9** [P0] No environments, or a requested relevant environment missing from evidence, yields `BLOCKED` (`ENVIRONMENT_NOT_FOUND`).
 - **RDY-10** [P0] An environment not serving the winner (including `split`) or with unknown state yields a review reason; `relevantEnvironments` restricts which environments are checked.
-- **RDY-11** [P0] Conflicting or uninspectable segment overrides yield review reasons.
+- **RDY-11** [P0] Present or uninspectable segment overrides yield review reasons.
 - **RDY-12** [P0] Identity overrides not enumerated, or present, yield review reasons; enumerated-zero contributes nothing.
 - **RDY-13** [P0] Dependents present, or dependencies unknown, yield review reasons.
 - **RDY-14** [P0] Flag-specific uncertain references yield `UNCERTAIN_REFERENCES` (repository-wide `unresolved_dynamic_flag_access` findings appear in notes/unverified without triggering flag-specific `UNCERTAIN_REFERENCES`).

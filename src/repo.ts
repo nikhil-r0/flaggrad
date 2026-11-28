@@ -48,6 +48,53 @@ export class GitRepo implements RepoGateway {
     return resolved;
   }
 
+  private async resolveInsideRootSafe(relPath: string): Promise<string> {
+    const resolved = this.resolveInsideRoot(relPath);
+    let realRoot: string;
+    try {
+      realRoot = await fs.promises.realpath(this.absRoot);
+    } catch {
+      realRoot = this.absRoot;
+    }
+
+    const relative = path.relative(this.absRoot, resolved);
+    const segments = relative.split(path.sep).filter(Boolean);
+    let cur = this.absRoot;
+    let lastExisting = this.absRoot;
+
+    for (const seg of segments) {
+      cur = path.join(cur, seg);
+      try {
+        const st = await fs.promises.lstat(cur);
+        if (st.isSymbolicLink()) {
+          throw new PathTraversalError(relPath);
+        }
+        lastExisting = cur;
+      } catch (err) {
+        if (err instanceof PathTraversalError) throw err;
+        const e = err as NodeJS.ErrnoException;
+        if (e.code === "ENOENT") {
+          break;
+        }
+        throw err;
+      }
+    }
+
+    try {
+      const realAnchor = await fs.promises.realpath(lastExisting);
+      if (
+        realAnchor !== realRoot &&
+        !realAnchor.startsWith(`${realRoot}${path.sep}`)
+      ) {
+        throw new PathTraversalError(relPath);
+      }
+    } catch (err) {
+      if (err instanceof PathTraversalError) throw err;
+    }
+
+    return resolved;
+  }
+
   private async git(args: string[]): Promise<string> {
     const { stdout } = await execFileAsync("git", args, {
       cwd: this.absRoot,
@@ -72,7 +119,7 @@ export class GitRepo implements RepoGateway {
       const entries = await fs.promises.readdir(dir, { withFileTypes: true });
       entries.sort((a, b) => a.name.localeCompare(b.name));
       for (const entry of entries) {
-        if (IGNORED_DIRS.has(entry.name)) continue;
+        if (IGNORED_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           await walk(full);
@@ -125,27 +172,35 @@ export class GitRepo implements RepoGateway {
   }
 
   async readFile(relPath: string): Promise<string> {
-    const target = this.resolveInsideRoot(relPath);
+    const target = await this.resolveInsideRootSafe(relPath);
     return fs.promises.readFile(target, "utf8");
   }
 
   async writeFilesAtomic(
     writes: Array<{ path: string; content: string }>,
   ): Promise<void> {
-    // Validate ALL paths before touching disk (SEC-3)
-    const resolvedTargets = writes.map((w) => ({
-      rel: w.path,
-      abs: this.resolveInsideRoot(w.path),
-      content: w.content,
-    }));
+    // Validate ALL paths and reject symlinks before touching disk (SEC-3)
+    const resolvedTargets = await Promise.all(
+      writes.map(async (w) => ({
+        rel: w.path,
+        abs: await this.resolveInsideRootSafe(w.path),
+        content: w.content,
+      })),
+    );
 
-    // Snapshot original contents for multi-file rollback (PLN-9)
-    const snapshots = new Map<string, string | null>();
+    // Snapshot original contents & modes for multi-file rollback (PLN-9)
+    const snapshots = new Map<string, { content: string; mode: number } | null>();
     for (const target of resolvedTargets) {
       if (snapshots.has(target.abs)) continue;
       try {
-        snapshots.set(target.abs, await fs.promises.readFile(target.abs, "utf8"));
+        const st = await fs.promises.lstat(target.abs);
+        if (st.isSymbolicLink()) {
+          throw new PathTraversalError(target.rel);
+        }
+        const content = await fs.promises.readFile(target.abs, "utf8");
+        snapshots.set(target.abs, { content, mode: st.mode & 0o7777 });
       } catch (err) {
+        if (err instanceof PathTraversalError) throw err;
         const e = err as NodeJS.ErrnoException;
         if (e.code === "ENOENT") snapshots.set(target.abs, null);
         else throw err;
@@ -160,6 +215,10 @@ export class GitRepo implements RepoGateway {
         await fs.promises.mkdir(path.dirname(target.abs), { recursive: true });
         currentTmp = `${target.abs}.flaggrad-tmp-${process.pid}-${i}`;
         await fs.promises.writeFile(currentTmp, target.content, "utf8");
+        const orig = snapshots.get(target.abs);
+        if (orig) {
+          await fs.promises.chmod(currentTmp, orig.mode);
+        }
         await fs.promises.rename(currentTmp, target.abs);
         currentTmp = null;
         modified.push(target.abs);
@@ -168,7 +227,7 @@ export class GitRepo implements RepoGateway {
       if (currentTmp) {
         await fs.promises.rm(currentTmp, { force: true }).catch(() => {});
       }
-      // Roll back every previously modified file to its exact original state
+      // Roll back every previously modified file to its exact original content and mode
       for (const absPath of modified.reverse()) {
         const orig = snapshots.get(absPath);
         try {
@@ -176,7 +235,8 @@ export class GitRepo implements RepoGateway {
             await fs.promises.rm(absPath, { force: true });
           } else {
             const rollbackTmp = `${absPath}.flaggrad-rb-${process.pid}`;
-            await fs.promises.writeFile(rollbackTmp, orig, "utf8");
+            await fs.promises.writeFile(rollbackTmp, orig.content, "utf8");
+            await fs.promises.chmod(rollbackTmp, orig.mode);
             await fs.promises.rename(rollbackTmp, absPath);
           }
         } catch {

@@ -9,6 +9,8 @@ import type {
   ServedState,
   SrmStatus,
   TagEvidence,
+  TagEvidenceResult,
+  Winner,
 } from "../types.js";
 
 function asRecord(val: unknown): Record<string, unknown> | null {
@@ -17,25 +19,31 @@ function asRecord(val: unknown): Record<string, unknown> | null {
     : null;
 }
 
-export function normalizeTags(rawTags: unknown): TagEvidence[] {
+export function normalizeTags(rawTags: unknown): TagEvidenceResult {
   const rec = asRecord(rawTags);
   const items = Array.isArray(rawTags)
     ? rawTags
     : rec && Array.isArray(rec.results)
       ? rec.results
-      : [];
+      : null;
+
+  if (!items) {
+    return { status: "unknown", reason: "unreadable_tag_catalog" };
+  }
 
   const out: TagEvidence[] = [];
   for (const item of items) {
     const t = asRecord(item);
-    if (!t || typeof t.id !== "number" || typeof t.label !== "string") continue;
+    if (!t || typeof t.id !== "number" || typeof t.label !== "string") {
+      return { status: "unknown", reason: "malformed_tag_entry" };
+    }
     out.push({
       id: t.id,
       label: t.label,
       isPermanent: Boolean(t.is_permanent),
     });
   }
-  return out;
+  return { status: "verified", tags: out };
 }
 
 export function normalizeFlag(
@@ -49,7 +57,7 @@ export function normalizeFlag(
       name: "",
       type: "unknown",
       archived: "unknown",
-      tags: [],
+      tags: { status: "unknown", reason: "missing_feature_metadata" },
       variants: [],
     };
   }
@@ -65,25 +73,47 @@ export function normalizeFlag(
   const archived: boolean | "unknown" =
     typeof f.is_archived === "boolean" ? f.is_archived : "unknown";
 
-  const tagCatalog = normalizeTags(rawTags);
-  const tagById = new Map(tagCatalog.map((t) => [t.id, t]));
-  const rawTagList = Array.isArray(f.tags) ? f.tags : [];
-  const tags: TagEvidence[] = [];
-
-  for (const entry of rawTagList) {
-    if (typeof entry === "number") {
-      const found = tagById.get(entry);
-      if (found) tags.push(found);
-      else tags.push({ id: entry, label: String(entry), isPermanent: false });
+  let tagsResult: TagEvidenceResult;
+  if (!Array.isArray(f.tags)) {
+    tagsResult = { status: "unknown", reason: "feature_tags_missing" };
+  } else if (f.tags.length === 0) {
+    tagsResult = { status: "verified", tags: [] };
+  } else {
+    const needsCatalog = f.tags.some((e) => typeof e === "number");
+    const catalog = needsCatalog
+      ? normalizeTags(rawTags)
+      : ({ status: "verified", tags: [] } as const);
+    if (catalog.status === "unknown") {
+      tagsResult = catalog;
     } else {
-      const obj = asRecord(entry);
-      if (obj && typeof obj.id === "number" && typeof obj.label === "string") {
-        tags.push({
-          id: obj.id,
-          label: obj.label,
-          isPermanent: Boolean(obj.is_permanent),
-        });
+      const tagById = new Map(catalog.tags.map((t) => [t.id, t]));
+      const resolvedTags: TagEvidence[] = [];
+      let failureReason: string | null = null;
+      for (const entry of f.tags) {
+        if (typeof entry === "number") {
+          const found = tagById.get(entry);
+          if (!found) {
+            failureReason = `unresolved_tag_id:${entry}`;
+            break;
+          }
+          resolvedTags.push(found);
+        } else {
+          const obj = asRecord(entry);
+          if (obj && typeof obj.id === "number" && typeof obj.label === "string") {
+            resolvedTags.push({
+              id: obj.id,
+              label: obj.label,
+              isPermanent: Boolean(obj.is_permanent),
+            });
+          } else {
+            failureReason = "malformed_feature_tag";
+            break;
+          }
+        }
       }
+      tagsResult = failureReason
+        ? { status: "unknown", reason: failureReason }
+        : { status: "verified", tags: resolvedTags };
     }
   }
 
@@ -132,15 +162,151 @@ export function normalizeFlag(
     name: typeof f.name === "string" ? f.name : "",
     type,
     archived,
-    tags,
+    tags: tagsResult,
     variants,
     ...(controlValue !== undefined ? { controlValue } : {}),
   };
 }
 
+function getOccurrenceConversions(
+  mRec: Record<string, unknown>,
+  variantKey: string,
+  statRec: Record<string, unknown>,
+): number | null {
+  if (typeof statRec.sum === "number" && Number.isFinite(statRec.sum)) {
+    return statRec.sum;
+  }
+  const convTs = asRecord(mRec.conversions_timeseries);
+  const points = convTs && Array.isArray(convTs.points) ? convTs.points : null;
+  if (!points) return null;
+  let total = 0;
+  let sawNumeric = false;
+  for (const pt of points) {
+    const ptRec = asRecord(pt);
+    const converted = ptRec ? asRecord(ptRec.converted_identities) : null;
+    if (converted && typeof converted[variantKey] === "number" && Number.isFinite(converted[variantKey])) {
+      total += converted[variantKey] as number;
+      sawNumeric = true;
+    }
+  }
+  return sawNumeric ? total : null;
+}
+
+export function evaluateSampleSufficiency(
+  expRec: Record<string, unknown> | null,
+  payload: Record<string, unknown>,
+  declaredVariants: string[],
+  selectedWinner?: Winner | string | null,
+): SampleStatus {
+  const metrics = Array.isArray(payload.metrics) ? payload.metrics : null;
+  if (!metrics || metrics.length === 0) return "unknown";
+
+  const winnerVariant =
+    typeof selectedWinner === "string"
+      ? selectedWinner
+      : selectedWinner && typeof selectedWinner === "object" && selectedWinner.kind === "variant"
+        ? selectedWinner.value
+        : undefined;
+  const controlKey = declaredVariants.includes("control") ? "control" : "control";
+
+  const expMetricAgg = new Map<number, string>();
+  if (expRec && Array.isArray(expRec.metrics)) {
+    for (const em of expRec.metrics) {
+      const emRec = asRecord(em);
+      if (emRec && typeof emRec.metric === "number" && typeof emRec.aggregation === "string") {
+        expMetricAgg.set(emRec.metric, emRec.aggregation.toLowerCase());
+      }
+    }
+  }
+
+  let anyUnknown = false;
+  let anyInsufficient = false;
+
+  for (const m of metrics) {
+    const mRec = asRecord(m);
+    if (!mRec) {
+      anyUnknown = true;
+      continue;
+    }
+    const variantStats = asRecord(mRec.variants);
+    const inference = asRecord(mRec.inference);
+    if (!variantStats) {
+      anyUnknown = true;
+      continue;
+    }
+
+    if (declaredVariants.length >= 2) {
+      for (const dv of declaredVariants) {
+        if (!asRecord(variantStats[dv])) {
+          anyUnknown = true;
+        }
+      }
+    }
+
+    const statEntries = Object.entries(variantStats);
+    if (statEntries.length < 2) {
+      anyUnknown = true;
+      continue;
+    }
+
+    const metricAgg =
+      typeof mRec.metric_id === "number" ? expMetricAgg.get(mRec.metric_id) : undefined;
+    const isOccurrence =
+      metricAgg === "occurrence" ||
+      (metricAgg === undefined && asRecord(mRec.conversions_timeseries) !== null);
+
+    for (const [vKey, rawSt] of statEntries) {
+      const st = asRecord(rawSt);
+      if (!st || typeof st.n !== "number" || !Number.isFinite(st.n)) {
+        anyUnknown = true;
+        continue;
+      }
+      if (st.n < 50) {
+        anyInsufficient = true;
+      }
+      if (isOccurrence) {
+        const conversions = getOccurrenceConversions(mRec, vKey, st);
+        if (conversions === null) {
+          anyUnknown = true;
+        } else if (conversions < 5) {
+          anyInsufficient = true;
+        }
+      }
+    }
+
+    if (!inference) {
+      anyUnknown = true;
+      continue;
+    }
+
+    const infEntries = Object.entries(inference);
+    if (infEntries.length === 0) {
+      anyInsufficient = true;
+      continue;
+    }
+
+    if (winnerVariant && winnerVariant !== controlKey) {
+      if (!(winnerVariant in inference)) {
+        anyUnknown = true;
+      } else if (inference[winnerVariant] === null) {
+        anyInsufficient = true;
+      } else if (!asRecord(inference[winnerVariant])) {
+        anyUnknown = true;
+      }
+    } else if (infEntries.every(([, v]) => v === null)) {
+      anyInsufficient = true;
+    } else if (!infEntries.some(([, v]) => asRecord(v) !== null)) {
+      anyUnknown = true;
+    }
+  }
+
+  return anyUnknown ? "unknown" : anyInsufficient ? "insufficient" : "sufficient";
+}
+
 export function normalizeExperiment(
   rawExperiment: unknown,
   rawResults: unknown,
+  selectedWinner?: Winner | string | null,
 ): ExperimentEvidence {
   const exp = asRecord(rawExperiment);
   if (!exp) {
@@ -230,41 +396,8 @@ export function normalizeExperiment(
     srm = "unknown";
   }
 
-  // Evaluate sample sufficiency from Flagsmith metrics payload (n >= 50 per variant & non-null inference)
-  let sample: SampleStatus = "unknown";
-  const metrics = Array.isArray(payload.metrics) ? payload.metrics : null;
-  if (metrics && metrics.length > 0) {
-    let anyInsufficient = false;
-    let anyInvalid = false;
-    for (const m of metrics) {
-      const mRec = asRecord(m);
-      const variantStats = mRec ? asRecord(mRec.variants) : null;
-      const inference = mRec ? asRecord(mRec.inference) : null;
-      if (!variantStats) {
-        anyInvalid = true;
-        continue;
-      }
-      const statEntries = Object.values(variantStats)
-        .map(asRecord)
-        .filter((v): v is Record<string, unknown> => v !== null);
-      if (statEntries.length < 2) {
-        anyInsufficient = true;
-        continue;
-      }
-      for (const st of statEntries) {
-        if (typeof st.n !== "number" || st.n < 50) {
-          anyInsufficient = true;
-        }
-      }
-      if (inference) {
-        const infValues = Object.values(inference);
-        if (infValues.length === 0 || infValues.every((v) => v === null)) {
-          anyInsufficient = true;
-        }
-      }
-    }
-    sample = anyInvalid ? "unknown" : anyInsufficient ? "insufficient" : "sufficient";
-  }
+  // Evaluate sample sufficiency from Flagsmith metrics payload (variants, n >= 50, >= 5 occurrence conversions, inference[winner])
+  const sample = evaluateSampleSufficiency(exp, payload, variants, selectedWinner);
 
   return {
     id: typeof exp.id === "number" || typeof exp.id === "string" ? String(exp.id) : "",
@@ -341,7 +474,7 @@ export function normalizeEnvironmentFlag(
   const segmentOverrides =
     typeof f.segment_overrides === "number"
       ? f.segment_overrides > 0
-        ? "conflict"
+        ? "present"
         : "none"
       : "unknown";
 

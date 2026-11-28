@@ -25,7 +25,7 @@ export type ReasonCode =
   | "HEALTH_UNHEALTHY"
   | "ENV_DISAGREEMENT"
   | "ENV_STATE_UNKNOWN"
-  | "SEGMENT_OVERRIDE_CONFLICT"
+  | "SEGMENT_OVERRIDES_PRESENT"
   | "SEGMENT_OVERRIDES_UNKNOWN"
   | "IDENTITY_OVERRIDES_NOT_ENUMERATED"
   | "IDENTITY_OVERRIDES_PRESENT"
@@ -57,12 +57,16 @@ export interface TagEvidence {
   isPermanent: boolean;
 }
 
+export type TagEvidenceResult =
+  | { status: "verified"; tags: TagEvidence[] }
+  | { status: "unknown"; reason: string };
+
 export interface FlagEvidence {
   id: number;
   name: string;
   type: "standard" | "multivariate" | "unknown";
   archived: boolean | "unknown";
-  tags: TagEvidence[];
+  tags: TagEvidenceResult;
   variants: string[];
   controlValue?: string | number | boolean | null;
 }
@@ -96,7 +100,7 @@ export type ServedState =
   | { kind: "split" }
   | { kind: "unknown" };
 
-export type SegmentOverrideEvidence = "none" | "aligned" | "conflict" | "unknown";
+export type SegmentOverrideEvidence = "none" | "aligned" | "present" | "unknown";
 
 export type IdentityOverridesEvidence =
   | { status: "enumerated"; count: number }

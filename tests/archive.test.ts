@@ -18,7 +18,7 @@ function baseFlag(overrides: Partial<FlagEvidence> = {}): FlagEvidence {
     name: "checkout_v3",
     type: "multivariate",
     archived: false,
-    tags: [],
+    tags: { status: "verified", tags: [] },
     variants: ["control", "B"],
     ...overrides,
   };
@@ -108,6 +108,18 @@ describe("Archive Guard & Ref Verification (ARC-*)", () => {
     expect(archEnv.exitCode).toBe(13);
     expect(archEnv.error?.code).toBe("ALREADY_ARCHIVED");
     expect(archivedCli.mutatingCalls).toHaveLength(0);
+
+    const unknownTagCli = new FakeFlagsmithCli({
+      projectFeature: { id: 3, name: "checkout_v3", is_archived: false, tags: [999] },
+      projectTags: { results: [] },
+    });
+    const unknownTagEnv = await runCliCommand(
+      ["archive", "checkout_v3", "--ref", "main", "--confirm-deployed", "--json"],
+      { flagsmith: unknownTagCli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(unknownTagEnv.exitCode).toBe(13);
+    expect(unknownTagEnv.error?.code).toBe("PROTECTED_FLAG");
+    expect(unknownTagCli.mutatingCalls).toHaveLength(0);
   });
 
   it("ARC-6 & ARC-7: reads content at --ref (ignoring uncommitted working-tree edits) and records scope limitation", async () => {

@@ -80,7 +80,6 @@ Measured directly from the `PLANNER_RESPONSE` entries in `transcript_full.jsonl`
 
 - **Model:** `gemini-4-hydrogen-high`
 - **Uncached input tokens (sum across turns):** `89,311`
-- **Cache-read input tokens (sum across turns):** `501,435`
+- **Cache-read input tokens (sum across turns):** `501,435` (prompt caching across 32 turns; kept distinct from uncached input)
 - **Output tokens (sum across turns):** `10,205`
-- **Total non-cached tokens (`input + output`):** `99,516`
 - **Final turn context window:** `29,498` tokens (`3,463` uncached input + `26,035` cache-read input)

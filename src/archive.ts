@@ -59,9 +59,11 @@ export function evaluateArchivePreconditions(
     };
   }
 
-  const isProtected = input.flag.tags.some(
-    (t) => t.isPermanent || PROTECTED_TAG_NAMES.has(t.label.toLowerCase()),
-  );
+  const isProtected =
+    input.flag.tags.status === "unknown" ||
+    input.flag.tags.tags.some(
+      (t) => t.isPermanent || PROTECTED_TAG_NAMES.has(t.label.toLowerCase()),
+    );
   if (isProtected) {
     return {
       allowed: false,

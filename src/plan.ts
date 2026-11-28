@@ -60,7 +60,13 @@ export function computeEvidenceHash(input: ReadinessInput): string {
       name: input.flag.name,
       type: input.flag.type,
       archived: input.flag.archived,
-      tags: [...input.flag.tags].sort((a, b) => a.id - b.id),
+      tags:
+        input.flag.tags.status === "verified"
+          ? {
+              status: "verified",
+              tags: [...input.flag.tags.tags].sort((a, b) => a.id - b.id),
+            }
+          : input.flag.tags,
       variants: [...input.flag.variants],
     },
     experiment: {
@@ -264,20 +270,27 @@ async function fetchFreshEvidenceHash(
 
   // Normalize flag
   const pf = asRec(rawProjFeat);
-  const tagItems = Array.isArray(asRec(rawTags)?.results)
-    ? (asRec(rawTags)!.results as unknown[])
+  const tagContainer = asRec(rawTags);
+  const tagItemsRaw = Array.isArray(tagContainer?.results)
+    ? (tagContainer!.results as unknown[])
     : Array.isArray(rawTags)
       ? rawTags
-      : [];
+      : null;
   const tagMap = new Map<number, TagEvidence>();
-  for (const t of tagItems) {
-    const tr = asRec(t);
-    if (tr && typeof tr.id === "number" && typeof tr.label === "string") {
-      tagMap.set(tr.id, {
-        id: tr.id,
-        label: tr.label,
-        isPermanent: Boolean(tr.is_permanent),
-      });
+  let catalogValid = tagItemsRaw !== null;
+  if (tagItemsRaw) {
+    for (const t of tagItemsRaw) {
+      const tr = asRec(t);
+      if (tr && typeof tr.id === "number" && typeof tr.label === "string") {
+        tagMap.set(tr.id, {
+          id: tr.id,
+          label: tr.label,
+          isPermanent: Boolean(tr.is_permanent),
+        });
+      } else {
+        catalogValid = false;
+        break;
+      }
     }
   }
   const fTypeRaw = typeof pf?.type === "string" ? pf.type.toUpperCase() : "";
@@ -308,19 +321,47 @@ async function fetchFreshEvidenceHash(
   } else if (fType === "standard") {
     flagVariants.push("on", "off");
   }
-  const flagTags: TagEvidence[] = (Array.isArray(pf?.tags) ? (pf!.tags as unknown[]) : []).map(
-    (entry) => {
-      if (typeof entry === "number") {
-        return tagMap.get(entry) ?? { id: entry, label: String(entry), isPermanent: false };
+  let flagTags: FlagEvidence["tags"];
+  if (!pf) {
+    flagTags = { status: "unknown", reason: "missing_feature_metadata" };
+  } else if (!Array.isArray(pf.tags)) {
+    flagTags = { status: "unknown", reason: "feature_tags_missing" };
+  } else if (pf.tags.length === 0) {
+    flagTags = { status: "verified", tags: [] };
+  } else {
+    const needsCat = (pf.tags as unknown[]).some((e) => typeof e === "number");
+    if (needsCat && !catalogValid) {
+      flagTags = { status: "unknown", reason: "unreadable_tag_catalog" };
+    } else {
+      const resolvedTags: TagEvidence[] = [];
+      let badReason: string | null = null;
+      for (const entry of pf.tags as unknown[]) {
+        if (typeof entry === "number") {
+          const found = tagMap.get(entry);
+          if (!found) {
+            badReason = `unresolved_tag_id:${entry}`;
+            break;
+          }
+          resolvedTags.push(found);
+        } else {
+          const tr = asRec(entry);
+          if (tr && typeof tr.id === "number" && typeof tr.label === "string") {
+            resolvedTags.push({
+              id: tr.id,
+              label: tr.label,
+              isPermanent: Boolean(tr.is_permanent),
+            });
+          } else {
+            badReason = "malformed_feature_tag";
+            break;
+          }
+        }
       }
-      const tr = asRec(entry);
-      return {
-        id: typeof tr?.id === "number" ? tr.id : 0,
-        label: typeof tr?.label === "string" ? tr.label : "",
-        isPermanent: Boolean(tr?.is_permanent),
-      };
-    },
-  );
+      flagTags = badReason
+        ? { status: "unknown", reason: badReason }
+        : { status: "verified", tags: resolvedTags };
+    }
+  }
   const flag: FlagEvidence = {
     id: resolvedFeatId,
     name: typeof pf?.name === "string" ? pf.name : plan.flag,
@@ -330,7 +371,7 @@ async function fetchFreshEvidenceHash(
     variants: flagVariants,
   };
 
-  // Normalize experiment
+  // Normalize experiment (matches normalizeExperiment / evaluateSampleSufficiency)
   const resObj = asRec(asRec(rawRes)?.results) ?? asRec(rawRes);
   const payload = asRec(resObj?.payload);
   const srmRaw = payload?.srm_p_value;
@@ -344,24 +385,89 @@ async function fetchFreshEvidenceHash(
   let sample: ExperimentEvidence["sample"] = "unknown";
   const metrics = Array.isArray(payload?.metrics) ? (payload!.metrics as unknown[]) : null;
   if (metrics && metrics.length > 0) {
-    let insufficient = false;
-    for (const m of metrics) {
-      const mr = asRec(m);
-      const vs = asRec(mr?.variants);
-      const inf = asRec(mr?.inference);
-      if (!vs) {
-        insufficient = true;
-        continue;
-      }
-      const vals = Object.values(vs).map(asRec).filter(Boolean) as Record<string, unknown>[];
-      if (vals.length < 2 || vals.some((s) => typeof s.n !== "number" || s.n < 50)) {
-        insufficient = true;
-      }
-      if (inf && Object.values(inf).every((v) => v === null)) {
-        insufficient = true;
+    const expMetricAgg = new Map<number, string>();
+    if (Array.isArray(expRec?.metrics)) {
+      for (const em of expRec!.metrics as unknown[]) {
+        const emr = asRec(em);
+        if (emr && typeof emr.metric === "number" && typeof emr.aggregation === "string") {
+          expMetricAgg.set(emr.metric, emr.aggregation.toLowerCase());
+        }
       }
     }
-    sample = insufficient ? "insufficient" : "sufficient";
+    const winnerVar = plan.winner.kind === "variant" ? plan.winner.value : undefined;
+    let anyUnknown = false;
+    let anyInsufficient = false;
+    for (const m of metrics) {
+      const mr = asRec(m);
+      if (!mr) {
+        anyUnknown = true;
+        continue;
+      }
+      const vs = asRec(mr.variants);
+      const inf = asRec(mr.inference);
+      if (!vs) {
+        anyUnknown = true;
+        continue;
+      }
+      if (flagVariants.length >= 2) {
+        for (const dv of flagVariants) {
+          if (!asRec(vs[dv])) anyUnknown = true;
+        }
+      }
+      const vsEntries = Object.entries(vs);
+      if (vsEntries.length < 2) {
+        anyUnknown = true;
+        continue;
+      }
+      const agg = typeof mr.metric_id === "number" ? expMetricAgg.get(mr.metric_id) : undefined;
+      const isOcc = agg === "occurrence" || (agg === undefined && asRec(mr.conversions_timeseries) !== null);
+      for (const [vk, rawSt] of vsEntries) {
+        const st = asRec(rawSt);
+        if (!st || typeof st.n !== "number" || !Number.isFinite(st.n)) {
+          anyUnknown = true;
+          continue;
+        }
+        if (st.n < 50) anyInsufficient = true;
+        if (isOcc) {
+          let conv: number | null = typeof st.sum === "number" && Number.isFinite(st.sum) ? st.sum : null;
+          if (conv === null) {
+            const cts = asRec(mr.conversions_timeseries);
+            const pts = cts && Array.isArray(cts.points) ? (cts.points as unknown[]) : null;
+            if (pts) {
+              let sumPts = 0;
+              let saw = false;
+              for (const pt of pts) {
+                const ci = asRec(asRec(pt)?.converted_identities);
+                if (ci && typeof ci[vk] === "number" && Number.isFinite(ci[vk])) {
+                  sumPts += ci[vk] as number;
+                  saw = true;
+                }
+              }
+              if (saw) conv = sumPts;
+            }
+          }
+          if (conv === null) anyUnknown = true;
+          else if (conv < 5) anyInsufficient = true;
+        }
+      }
+      if (!inf) {
+        anyUnknown = true;
+        continue;
+      }
+      const infEntries = Object.entries(inf);
+      if (infEntries.length === 0) {
+        anyInsufficient = true;
+      } else if (winnerVar && winnerVar !== "control") {
+        if (!(winnerVar in inf)) anyUnknown = true;
+        else if (inf[winnerVar] === null) anyInsufficient = true;
+        else if (!asRec(inf[winnerVar])) anyUnknown = true;
+      } else if (infEntries.every(([, v]) => v === null)) {
+        anyInsufficient = true;
+      } else if (!infEntries.some(([, v]) => asRec(v) !== null)) {
+        anyUnknown = true;
+      }
+    }
+    sample = anyUnknown ? "unknown" : anyInsufficient ? "insufficient" : "sufficient";
   }
 
   const expStatusRaw = typeof expRec?.status === "string" ? expRec.status.toLowerCase() : "";
@@ -434,7 +540,7 @@ async function fetchFreshEvidenceHash(
       segmentOverrides:
         typeof fr.segment_overrides === "number"
           ? fr.segment_overrides > 0
-            ? "conflict"
+            ? "present"
             : "none"
           : "unknown",
       identityOverrides:

@@ -1,13 +1,13 @@
 # FlagGrad Verification Results & Live Track 4 Run Report
 
-**Recorded:** 2026-11-28 (against commit `0678fa6` on `main`)  
+**Recorded:** 2026-11-28 (latest hardened build on `main`)  
 **Target environment:** Self-hosted Flagsmith `v2.295.2` (`http://localhost:8000`) + Flagsmith CLI `v2.0.0` + Node.js `v24` / TypeScript `5.8.2`
 
 ---
 
 ## 1. Automated Gate & Requirement Contract Results
 
-Commands executed after the final code edit (`src/bin.ts` symlink resolution fix) and build (`npm run build`):
+Commands executed after the final hardening edits (winner/occurrence sample validation, `TagEvidenceResult` unknown state, `SEGMENT_OVERRIDES_PRESENT`, symlink escape check, and mode preservation) and build (`npm run build`):
 
 ```bash
 npm run build
@@ -21,8 +21,8 @@ npm run status -- --e2e --strict
 | --- | --- | --- |
 | `npm run build` (`tsc -p tsconfig.json`) | **PASS** | Exit `0` |
 | `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit `0` |
-| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `9` files passed (`86 passed \| 3 todo (89)`), duration `10.89s` |
-| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `13.11s` |
+| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `9` files passed (`87 passed \| 3 todo (90)`), duration `16.32s` |
+| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `11.87s` |
 | `npm run status` (unit/integration) | **PASS** | `104 requirements \| PASS=97 FAIL=0 BACKLOG=7` (`E2E-*` excluded without `--e2e`) |
 | `npm run status -- --e2e --strict` | **PASS** | `104 requirements \| PASS=101 FAIL=0 BACKLOG=3 (with E2E)` — **101/101 P0 PASS** |
 
@@ -30,16 +30,16 @@ npm run status -- --e2e --strict
 
 | Test File | Tests Executed | Duration | Coverage Scope |
 | --- | --- | ---: | --- |
-| `tests/readiness.test.ts` | `20 passed \| 1 skipped (21)` (`RDY-6` `[P1]` `todo`) | `130ms` | Readiness rules, `fast-check` properties, `deepFreeze`, wording guard |
-| `tests/scanner.test.ts` | `12 passed \| 2 skipped (14)` (`SCN-13`, `SCN-14` `[P1]` `todo`) | `137ms` | TypeScript/JS AST flag detection, test-ref split, CRLF/Unicode, `parseDiagnostics` |
-| `tests/codemod.test.ts` | `13 passed (13)` | `327ms` | Golden AST codemods, idempotency, Node `vm` differential semantic equivalence |
-| `tests/plan-and-repo.test.ts` | `11 passed (11)` | `1981ms` | Cryptographic plan/evidence hashes, real `git` gateway, multi-file rollback, `../` guard |
-| `tests/archive.test.ts` | `7 passed (7)` | `873ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/archived refetch, call counts |
-| `tests/flagsmith-adapter.test.ts` | `5 passed (5)` | `107ms` | Host-scoped auth, CLI arg validation, `v2+` check, captured fixture normalizers |
-| `tests/cli-and-demos.test.ts` | `7 passed (7)` | `1546ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-3` |
-| `tests/static-guardrails.test.ts` | `4 passed (4)` | `85ms` | Pure-core import isolation (`ADP-7`), no shell/eval (`SEC-4`), `FLAGGRAD_REQUIRE_CAPTURED=1` |
-| `tests/skill-and-traceability.test.ts` | `7 passed (7)` | `28ms` | `SKL-1`–`SKL-6` validation + `TRC-1` full spec traceability |
-| `tests/e2e/flagsmith.e2e.test.ts` | `4 passed (4)` | `10557ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`) |
+| `tests/readiness.test.ts` | `20 passed \| 1 skipped (21)` (`RDY-6` `[P1]` `todo`) | `167ms` | Readiness rules, `fast-check` properties, `deepFreeze`, wording guard |
+| `tests/scanner.test.ts` | `12 passed \| 2 skipped (14)` (`SCN-13`, `SCN-14` `[P1]` `todo`) | `297ms` | TypeScript/JS AST flag detection, test-ref split, CRLF/Unicode, `parseDiagnostics` |
+| `tests/codemod.test.ts` | `13 passed (13)` | `1124ms` | Golden AST codemods, idempotency, Node `vm` differential semantic equivalence |
+| `tests/plan-and-repo.test.ts` | `11 passed (11)` | `3917ms` | Cryptographic hashes, real `git` gateway, multi-file mode-preserving rollback, symlink/`../` guard |
+| `tests/archive.test.ts` | `7 passed (7)` | `2436ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/unknown-tag/archived refetch, call counts |
+| `tests/flagsmith-adapter.test.ts` | `6 passed (6)` | `72ms` | Host-scoped auth, CLI arg validation, `v2+` check, captured & negative sample/tag fixtures |
+| `tests/cli-and-demos.test.ts` | `7 passed (7)` | `4841ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-3` |
+| `tests/static-guardrails.test.ts` | `4 passed (4)` | `96ms` | Pure-core import isolation (`ADP-7`), no shell/eval (`SEC-4`), `FLAGGRAD_REQUIRE_CAPTURED=1` |
+| `tests/skill-and-traceability.test.ts` | `7 passed (7)` | `25ms` | `SKL-1`–`SKL-6` validation + `TRC-1` full spec traceability |
+| `tests/e2e/flagsmith.e2e.test.ts` | `4 passed (4)` | `9399ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`) |
 
 ### Intentionally Deferred `P1` Backlog (`3` items)
 
@@ -93,7 +93,6 @@ Measured across all `32` `PLANNER_RESPONSE` entries in `transcript_full.jsonl` (
 
 - **Model:** `gemini-4-hydrogen-high`
 - **Uncached input tokens (sum):** `89,311`
-- **Cache-read input tokens (sum):** `501,435`
+- **Cache-read input tokens (sum):** `501,435` (prompt caching across 32 turns; kept distinct from uncached input)
 - **Output tokens (sum):** `10,205`
-- **Total non-cached tokens (`input + output`):** `99,516`
 - **Final turn context window:** `29,498` tokens (`3,463` uncached input + `26,035` cache-read input)

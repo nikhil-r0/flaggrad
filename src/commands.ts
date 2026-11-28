@@ -169,6 +169,7 @@ export async function runCliCommand(
     }
 
     if (parsed.command === "graduate") {
+      const preWinner = resolveWinner(parsed.winner);
       const [rawExp, rawRes] = await Promise.all([
         deps.flagsmith.getExperiment(parsed.environment, parsed.experimentId),
         deps.flagsmith.getExperimentResults(
@@ -176,7 +177,7 @@ export async function runCliCommand(
           parsed.experimentId,
         ),
       ]);
-      const experiment = normalizeExperiment(rawExp, rawRes);
+      const experiment = normalizeExperiment(rawExp, rawRes, preWinner);
       const expFeatId = asObj(asObj(rawExp)?.feature)?.id;
       const { featureId, flag } = await resolveProjectFeatureAndTags(
         deps.flagsmith,

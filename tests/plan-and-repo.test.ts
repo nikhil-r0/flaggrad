@@ -270,7 +270,7 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     expect(md.toLowerCase()).not.toContain("safe to remove");
   });
 
-  it("PLN-9: multi-file atomic write rolls back file #1 byte-for-byte if file #2 write fails", async () => {
+  it("PLN-9: multi-file atomic write rolls back file #1 byte-for-byte if file #2 write fails and preserves file modes", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const orig1 = "export const one = 1;\n";
@@ -279,10 +279,20 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     });
     repos.push(repo);
 
-    // Create a directory at src/two-dir so writing file #1 succeeds and renaming onto file #2 fails (EISDIR)
-    fs.mkdirSync(path.join(repo.dir, "src/two-dir"), { recursive: true });
+    // Mark src/one.ts executable (0o755) before writing and check preservation on write & rollback
+    const onePath = path.join(repo.dir, "src/one.ts");
+    fs.chmodSync(onePath, 0o755);
 
     const gitRepo = new GitRepo(repo.dir);
+    await gitRepo.writeFilesAtomic([
+      { path: "src/one.ts", content: "export const one = 2;\n" },
+    ]);
+    expect(fs.statSync(onePath).mode & 0o777).toBe(0o755);
+
+    // Restore orig1 and test rollback preserves content AND 0o755 mode when file #2 fails
+    await gitRepo.writeFilesAtomic([{ path: "src/one.ts", content: orig1 }]);
+    fs.mkdirSync(path.join(repo.dir, "src/two-dir"), { recursive: true });
+
     let caught: unknown;
     try {
       await gitRepo.writeFilesAtomic([
@@ -295,6 +305,7 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).not.toContain("Not implemented");
     expect(repo.readFile("src/one.ts")).toBe(orig1);
+    expect(fs.statSync(onePath).mode & 0o777).toBe(0o755);
   });
 
   it("PLN-10: verifyAndApplyPlan never invokes any mutating Flagsmith endpoint", async () => {
@@ -315,7 +326,10 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     expect(fakeCli.mutatingCalls).toEqual([]);
   });
 
-  it("SEC-3: GitRepo rejects path traversal escaping repository root before any write", async () => {
+  it("SEC-3: GitRepo rejects path traversal and symlink escapes leaving outside targets untouched", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
     const repo = createTempRepo({ "src/a.ts": "export const a = 1;\n" });
     repos.push(repo);
     const gitRepo = new GitRepo(repo.dir);
@@ -323,5 +337,32 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     await expect(
       gitRepo.writeFilesAtomic([{ path: "../outside.txt", content: "pwned" }]),
     ).rejects.toThrow(PathTraversalError);
+
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "flaggrad-outside-"));
+    const outsideFile = path.join(outsideDir, "important.ts");
+    fs.writeFileSync(outsideFile, "do-not-overwrite\n", "utf8");
+    try {
+      // Directory symlink inside repo pointing outside root
+      fs.symlinkSync(outsideDir, path.join(repo.dir, "external"));
+      await expect(
+        gitRepo.writeFilesAtomic([
+          { path: "src/a.ts", content: "export const a = 2;\n" },
+          { path: "external/important.ts", content: "pwned\n" },
+        ]),
+      ).rejects.toThrow(PathTraversalError);
+      expect(fs.readFileSync(outsideFile, "utf8")).toBe("do-not-overwrite\n");
+      expect(repo.readFile("src/a.ts")).toBe("export const a = 1;\n");
+
+      // File symlink inside repo pointing outside root
+      fs.symlinkSync(outsideFile, path.join(repo.dir, "src/link.ts"));
+      await expect(
+        gitRepo.writeFilesAtomic([
+          { path: "src/link.ts", content: "pwned\n" },
+        ]),
+      ).rejects.toThrow(PathTraversalError);
+      expect(fs.readFileSync(outsideFile, "utf8")).toBe("do-not-overwrite\n");
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

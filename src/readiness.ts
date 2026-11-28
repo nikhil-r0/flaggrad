@@ -96,13 +96,21 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
   }
 
   // 3. Protected & archived flag checks (RDY-4, RDY-7)
-  const protectedTags = input.flag.tags
-    .filter(
-      (t) => t.isPermanent || PROTECTED_TAG_NAMES.has(t.label.toLowerCase()),
-    )
-    .map((t) => t.label);
-  if (protectedTags.length > 0) {
-    addReason("PROTECTED_FLAG", "block", protectedTags);
+  if (input.flag.tags.status === "unknown") {
+    addReason("PROTECTED_FLAG", "block", [
+      "tag_metadata_unknown",
+      input.flag.tags.reason,
+    ]);
+    unverified.push("Flag protection tags could not be verified");
+  } else {
+    const protectedTags = input.flag.tags.tags
+      .filter(
+        (t) => t.isPermanent || PROTECTED_TAG_NAMES.has(t.label.toLowerCase()),
+      )
+      .map((t) => t.label);
+    if (protectedTags.length > 0) {
+      addReason("PROTECTED_FLAG", "block", protectedTags);
+    }
   }
 
   if (input.flag.archived === true) {
@@ -178,8 +186,11 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
       addReason("ENV_DISAGREEMENT", "review", [env.key]);
     }
 
-    if (env.segmentOverrides === "conflict") {
-      addReason("SEGMENT_OVERRIDE_CONFLICT", "review", [env.key]);
+    if (env.segmentOverrides === "present") {
+      addReason("SEGMENT_OVERRIDES_PRESENT", "review", [env.key]);
+      unverified.push(
+        `Segment overrides exist in ${env.key} and were not compared against the winner`,
+      );
     } else if (env.segmentOverrides === "unknown") {
       addReason("SEGMENT_OVERRIDES_UNKNOWN", "review", [env.key]);
     }
