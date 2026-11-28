@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCliCommand } from "../src/commands.js";
@@ -21,7 +22,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     repos.push(repo);
 
     const cli = new FakeFlagsmithCli();
-    const outPath = path.join(repo.dir, "graduation-plan.json");
+    const outPath = path.join(os.tmpdir(), `flaggrad-cli1-${Date.now()}.json`);
 
     const grad = await runCliCommand(
       [
@@ -95,8 +96,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     repos.push(repo);
 
     const cli = new FakeFlagsmithCli();
-    const outPath = path.join(repo.dir, "graduation-plan.json");
-
+    const outPath = path.join(os.tmpdir(), `flaggrad-dem3-${Date.now()}.json`);
     const grad = await runCliCommand(
       [
         "graduate",
@@ -129,8 +129,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(apply.exitCode).toBe(0);
     expect(repo.readFile("src/checkout.ts")).toContain("return 'fast';");
 
-    // Remove plan file before committing so working tree stays clean on main
-    fs.unlinkSync(outPath);
+    fs.rmSync(outPath, { force: true });
     repo.commitAll("feat: graduate checkout_v3 winner B");
 
     const arch = await runCliCommand(
@@ -157,7 +156,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(usage.error?.message).toBeDefined();
 
     // Build a valid plan first, then test exit 14 (invalid approval) and exit 12 (dirty repo / stale plan)
-    const outPath = path.join(repo.dir, "graduation-plan.json");
+    const outPath = path.join(os.tmpdir(), `flaggrad-cli1-${Date.now()}.json`);
     const grad = await runCliCommand(
       [
         "graduate",
@@ -211,6 +210,8 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "Qc5m7bw7NjVmdzsNnNpaF5",
         "--winner",
         "B",
+        "--ack",
+        "SRM_UNKNOWN",
         "--dry-run",
         "--json",
       ],
@@ -263,6 +264,8 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "Qc5m7bw7NjVmdzsNnNpaF5",
         "--winner",
         "B",
+        "--ack",
+        "SRM_UNKNOWN",
         "--dry-run",
         "--json",
       ],

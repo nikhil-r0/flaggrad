@@ -28,7 +28,25 @@ function makePlanFixture(repo: TempRepo): {
   plan: GraduationPlan;
   input: ReturnType<typeof makeReadyInput>;
 } {
+  const base = makeReadyInput();
   const input = makeReadyInput({
+    experiment: {
+      ...base.experiment,
+      srm: "unknown",
+      srmPValue: null,
+      isFinal: false,
+    },
+    environments: [
+      {
+        key: "Qc5m7bw7NjVmdzsNnNpaF5",
+        enabled: true,
+        served: { kind: "variant", value: "B" },
+        segmentOverrides: "none",
+        identityOverrides: { status: "enumerated", count: 0 },
+      },
+    ],
+    health: "healthy",
+    acknowledged: ["SRM_UNKNOWN"],
     code: {
       ref: "main",
       commit: repo.head(),
@@ -46,7 +64,7 @@ function makePlanFixture(repo: TempRepo): {
   const plan = buildPlan({
     readinessInput: input,
     report,
-    environment: "production",
+    environment: "Qc5m7bw7NjVmdzsNnNpaF5",
     files: [
       {
         path: "src/checkout.ts",

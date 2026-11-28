@@ -6,7 +6,7 @@
   "description": "Every experiment deserves an ending. Evidence-backed Flagsmith experiment graduation engine.",
   "license": "MIT",
   "bin": {
-    "flaggrad": "./dist/cli.js"
+    "flaggrad": "./dist/bin.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
