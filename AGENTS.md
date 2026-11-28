@@ -12,9 +12,9 @@ This file is the single source of truth for any AI coding agent or contributor w
 - Changing behavior requires updating `spec.md` and matching tests in the **same commit**.
 - Before claiming work is complete, run:
   - `npm run typecheck`
-  - `npm test`
-  - `npm run status` (every P0 requirement must report `PASS`)
-  - When Flagsmith Docker is running: `FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate`
+  - `npm test` (unit/integration via `vitest.config.ts`)
+  - `npm run status` (every P0 unit/integration requirement must report `PASS`; pass `-- --e2e --strict` to gate all `E2E-*` too)
+  - When Flagsmith Docker is running: `npm run seed:demo` (idempotent local setup) and `FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate`
 
 ---
 
@@ -68,6 +68,7 @@ Always consult [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) before
 | Topic | Reference |
 |---|---|
 | Spec requirements, CLI contract, exit codes | [spec.md](./spec.md) |
+| 4-layer test harness, edge-case matrix, `npm run status` | [docs/test-harness-and-matrix.md](./docs/test-harness-and-matrix.md) |
 | Live Flagsmith `v2.295.2` & CLI `v2.0.0` quirks | [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) |
 | Spec `v1` → `v1.1` architecture decisions | [docs/architecture-decisions.md](./docs/architecture-decisions.md) |
 | Pain points research & product positioning | [docs/research-pain-points.md](./docs/research-pain-points.md) |

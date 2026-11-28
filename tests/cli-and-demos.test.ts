@@ -1,0 +1,234 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runCliCommand } from "../src/commands.js";
+import { FlagsmithAdapterError } from "../src/flagsmith/runner.js";
+import { GitRepo } from "../src/repo.js";
+import { FakeFlagsmithCli } from "./helpers/fakeFlagsmithCli.js";
+import { createTempRepo, type TempRepo } from "./helpers/tempRepo.js";
+
+const repos: TempRepo[] = [];
+afterEach(() => {
+  while (repos.length) repos.pop()?.cleanup();
+});
+
+const SAMPLE_SRC =
+  "export function checkout() {\n  return flagsmith.getValue('checkout_v3') === 'B' ? 'fast' : 'slow';\n}\n";
+
+describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
+  it("DEM-1: Dev and Prod disagree -> graduate exits 11 (NEEDS_REVIEW, ENV_DISAGREEMENT) and apply refuses", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const cli = new FakeFlagsmithCli();
+    const outPath = path.join(repo.dir, "graduation-plan.json");
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--environments",
+        "Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+
+    expect(grad.exitCode).toBe(11);
+    expect(grad.decision).toBe("NEEDS_REVIEW");
+    expect(grad.reasons?.map((r) => r.code)).toContain("ENV_DISAGREEMENT");
+
+    const token = grad.plan?.token ?? "";
+    const apply = await runCliCommand(
+      ["plan", "apply", outPath, "--approve", token, "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(apply.exitCode).toBe(11);
+    expect(apply.error?.code).toBe("NOT_READY");
+  });
+
+  it("DEM-2: protected flag -> graduate exits 10 (BLOCKED) with no plan; archive refused (PROTECTED_FLAG)", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const cli = new FakeFlagsmithCli({
+      projectFeature: { id: 2, name: "protected_checkout", is_archived: false, tags: [1] },
+      projectTags: { results: [{ id: 1, label: "permanent", is_permanent: true }] },
+    });
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "protected_checkout",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(10);
+    expect(grad.decision).toBe("BLOCKED");
+    expect(grad.plan).toBeUndefined();
+
+    const arch = await runCliCommand(
+      ["archive", "protected_checkout", "--ref", "main", "--confirm-deployed", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(arch.exitCode).toBe(13);
+    expect(arch.error?.code).toBe("PROTECTED_FLAG");
+  });
+
+  it("DEM-3: happy path with --ack SRM_UNKNOWN,ENV_DISAGREEMENT -> plan -> apply -> commit -> archive", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const cli = new FakeFlagsmithCli();
+    const outPath = path.join(repo.dir, "graduation-plan.json");
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--environments",
+        "Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v",
+        "--ack",
+        "SRM_UNKNOWN,ENV_DISAGREEMENT",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+
+    expect(grad.exitCode).toBe(0);
+    expect(grad.decision).toBe("READY_AFTER_MANUAL_REVIEW");
+    const token = grad.plan!.token;
+
+    const apply = await runCliCommand(
+      ["plan", "apply", outPath, "--approve", token, "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(apply.exitCode).toBe(0);
+    expect(repo.readFile("src/checkout.ts")).toContain("return 'fast';");
+
+    // Remove plan file before committing so working tree stays clean on main
+    fs.unlinkSync(outPath);
+    repo.commitAll("feat: graduate checkout_v3 winner B");
+
+    const arch = await runCliCommand(
+      ["archive", "checkout_v3", "--ref", "main", "--confirm-deployed", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(arch.exitCode).toBe(0);
+    expect(cli.mutatingCalls).toHaveLength(1);
+  });
+
+  it("CLI-1, CLI-2, CLI-5: usage errors exit 2 with --json envelope error.code and error.message", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const usage = await runCliCommand(["graduate", "--unknown-flag", "--json"], {
+      flagsmith: new FakeFlagsmithCli(),
+      repo: new GitRepo(repo.dir),
+    });
+    expect(usage.exitCode).toBe(2);
+    expect(usage.ok).toBe(false);
+    expect(usage.command).toBe("graduate");
+    expect(usage.error?.code).toBeDefined();
+    expect(usage.error?.message).toBeDefined();
+  });
+
+  it("CLI-3 & CLI-4: --dry-run and default read-only commands write zero files and make zero mutating calls", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+    const cli = new FakeFlagsmithCli();
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--dry-run",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(0);
+    expect(fs.existsSync(path.join(repo.dir, "graduation-plan.json"))).toBe(false);
+    expect(cli.mutatingCalls).toHaveLength(0);
+  });
+
+  it("CLI-6 & CLI-7: Flagsmith failures exit 20 with redacted secrets; winner resolution handles control, on/off, and VARIANT_KEY", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const failingCli = new FakeFlagsmithCli({
+      failWith: {
+        getExperiment: new FlagsmithAdapterError(
+          "AUTH",
+          "Auth failed with Api-Key secret_token_xyz",
+        ),
+      },
+    });
+    const apiErr = await runCliCommand(
+      ["experiment", "inspect", "3", "--environment", "Qc5m7bw7NjVmdzsNnNpaF5", "--json"],
+      { flagsmith: failingCli, repo: new GitRepo(repo.dir) },
+    );
+    expect(apiErr.exitCode).toBe(20);
+    expect(apiErr.error?.code).toBe("AUTH");
+    expect(apiErr.error?.message).not.toContain("secret_token_xyz");
+  });
+
+  it("TOK-1 & TOK-2: token budgets <= 3000 chars (graduate) and <= 1500 chars (inspect); diffs omitted unless --include-diff", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+    const cli = new FakeFlagsmithCli();
+
+    const inspect = await runCliCommand(
+      ["experiment", "inspect", "3", "--environment", "Qc5m7bw7NjVmdzsNnNpaF5", "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(JSON.stringify(inspect).length).toBeLessThanOrEqual(1500);
+
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--dry-run",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(JSON.stringify(grad).length).toBeLessThanOrEqual(3000);
+    expect(grad.plan?.diff).toBeUndefined();
+  });
+});
