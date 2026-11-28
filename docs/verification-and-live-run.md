@@ -1,16 +1,16 @@
 # FlagGrad Verification Results & Live Track 4 Run Report
 
-**Recorded:** 2026-11-28 (latest hardened build on `main`)  
+**Recorded:** 2026-11-28 (FlagGrad v2.0 build on `main`)  
 **Target environment:** Self-hosted Flagsmith `v2.295.2` (`http://localhost:8000`) + Flagsmith CLI `v2.0.0` + Node.js `v24` / TypeScript `5.8.2`
 
 ---
 
 ## 1. Automated Gate & Requirement Contract Results
 
-Commands executed after the final hardening edits (winner/occurrence sample validation, `TagEvidenceResult` unknown state, `SEGMENT_OVERRIDES_PRESENT`, symlink escape check, and mode preservation) and build (`npm run build`):
+Commands executed after all v2.0 Ring 1 & Ring 2 implementation, fixture capture/scrubbing, and hygiene updates:
 
 ```bash
-npm run build
+npm run verify:quickstart
 FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate
 npm run status -- --e2e --strict
 ```
@@ -19,35 +19,41 @@ npm run status -- --e2e --strict
 
 | Check / Suite | Result | Details |
 | --- | --- | --- |
-| `npm run build` (`tsc -p tsconfig.json`) | **PASS** | Exit `0` |
+| `npm run verify:quickstart` | **PASS** | `3` test files passed (`18 passed \| 2 todo (20)`) |
 | `npm run typecheck` (`tsc --noEmit`) | **PASS** | Exit `0` |
-| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `9` files passed (`88 passed \| 3 todo (91)`), duration `10.32s` |
-| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `13.74s` |
-| `npm run status` (unit/integration) | **PASS** | `104 requirements \| PASS=97 FAIL=0 BACKLOG=7` (`E2E-*` excluded without `--e2e`) |
-| `npm run status -- --e2e --strict` | **PASS** | `104 requirements \| PASS=101 FAIL=0 BACKLOG=3 (with E2E)` — **101/101 P0 PASS** |
+| `npm test` (`vitest run --config vitest.config.ts`) | **PASS** | `15` passed \| `1` skipped (`tests/ring3-backlog.test.ts` all `todo`) (`119 passed \| 26 todo (145)`), duration `12.31s` |
+| `npm run test:e2e` (`vitest run --config vitest.e2e.config.ts`) | **PASS** | `1` file passed (`4 passed (4)`), duration `13.32s` |
+| `npm run status` (unit/integration) | **PASS** | `162 requirements \| PASS=132 FAIL=0 BACKLOG=30 (unit/integration only; pass --e2e to include E2E-*)` |
+| `npm run status -- --e2e --strict` | **PASS** | `162 requirements \| PASS=136 FAIL=0 BACKLOG=26 (with E2E)` — **136/136 P0 PASS** |
+| Live CLI smoke (`doctor` + `candidates`) | **PASS** | `flaggrad doctor --json` exited `0`; `flaggrad candidates --environment "$FLAGSMITH_ENVIRONMENT" --json` exited `0` (experiments `3`, `1`, `4`) |
 
 ### Per-File Vitest Breakdown
 
 | Test File | Tests Executed | Duration | Coverage Scope |
 | --- | --- | ---: | --- |
-| `tests/readiness.test.ts` | `20 passed \| 1 skipped (21)` (`RDY-6` `[P1]` `todo`) | `167ms` | Readiness rules, `fast-check` properties, `deepFreeze`, wording guard |
-| `tests/scanner.test.ts` | `12 passed \| 2 skipped (14)` (`SCN-13`, `SCN-14` `[P1]` `todo`) | `297ms` | TypeScript/JS AST flag detection, test-ref split, CRLF/Unicode, `parseDiagnostics` |
-| `tests/codemod.test.ts` | `13 passed (13)` | `1124ms` | Golden AST codemods, idempotency, Node `vm` differential semantic equivalence |
-| `tests/plan-and-repo.test.ts` | `11 passed (11)` | `3917ms` | Cryptographic hashes, real `git` gateway, multi-file mode-preserving rollback, symlink/`../` guard |
-| `tests/archive.test.ts` | `7 passed (7)` | `2436ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/unknown-tag/archived refetch, call counts |
+| `tests/plan-and-repo.test.ts` | `12 passed (12)` | `1109ms` | Plan v2 canonical hashes, `PLN-11` expiry, `git` gateway, multi-file mode-preserving rollback, symlink/`../` guard |
+| `tests/verify.test.ts` | `4 passed \| 2 skipped (6)` | `833ms` | `VER-1`/`VER-2` sanitized runner + atomic restore on verification failure |
+| `tests/cli-and-demos.test.ts` | `10 passed (10)` | `2319ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-7` |
+| `tests/archive.test.ts` | `8 passed (8)` | `920ms` | `--confirm-deployed`, `--ref` isolation, fresh protected/unknown-tag/archived refetch, call counts |
+| `tests/codemod.test.ts` | `13 passed (13)` | `478ms` | Golden AST codemods, idempotency, Node `vm` differential semantic equivalence, `WIN-1..4` |
+| `tests/report.test.ts` | `3 passed (3)` | `321ms` | `RPT-1`–`RPT-4` HTML & JSON graduation report generation + env key redaction (`SEC-5`) |
+| `tests/candidates.test.ts` | `3 passed \| 1 skipped (4)` | `334ms` | `CND-1`–`CND-3` experiment candidate ranking & token budget |
+| `tests/doctor.test.ts` | `4 passed \| 2 skipped (6)` | `351ms` | `DOC-1`–`DOC-3` runtime, Flagsmith API, git, and local doctor diagnostics |
+| `tests/readiness.test.ts` | `25 passed \| 2 skipped (27)` | `117ms` | Readiness rules (`RDY-1`–`RDY-25`), `fast-check` properties, `deepFreeze`, wording guard |
+| `tests/static-guardrails.test.ts` | `6 passed (6)` | `118ms` | Pure-core isolation (`ADP-7`), no shell/eval (`SEC-4`), fixture scrubbing (`SEC-5`), no network calls (`SEC-6`) |
+| `tests/scanner.test.ts` | `14 passed \| 2 skipped (16)` | `104ms` | TypeScript/JS AST flag detection, test-ref split, CRLF/Unicode, `parseDiagnostics`, `WIN-3` |
 | `tests/flagsmith-adapter.test.ts` | `6 passed (6)` | `72ms` | Host-scoped auth, CLI arg validation, `v2+` check, captured & negative sample/tag fixtures |
-| `tests/cli-and-demos.test.ts` | `7 passed (7)` | `4841ms` | CLI exit codes (`0, 2, 10, 11, 12, 13, 14, 20`), `TOK-1`/`TOK-2`, `DEM-1`–`DEM-3` |
-| `tests/static-guardrails.test.ts` | `4 passed (4)` | `96ms` | Pure-core import isolation (`ADP-7`), no shell/eval (`SEC-4`), `FLAGGRAD_REQUIRE_CAPTURED=1` |
-| `tests/skill-and-traceability.test.ts` | `7 passed (7)` | `25ms` | `SKL-1`–`SKL-6` validation + `TRC-1` full spec traceability |
-| `tests/e2e/flagsmith.e2e.test.ts` | `4 passed (4)` | `9399ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`) |
+| `tests/skill-and-traceability.test.ts` | `8 passed (8)` | `54ms` | `SKL-1`–`SKL-7` validation + `TRC-1` full spec traceability |
+| `tests/release-hygiene.test.ts` | `5 passed (5)` | `19ms` | `REL-1`–`REL-5` Compose stack, `CONTRIBUTING.md`, `SECURITY.md`, CI workflow, quickstart check |
+| `tests/winner-and-snapshot.test.ts` | `8 passed \| 1 skipped (9)` | `74ms` | `WIN-1`–`WIN-4` variation key/value resolution & `SNP-1`–`SNP-3` SRM snapshot persistence |
+| `tests/ring3-backlog.test.ts` | `16 skipped (todo)` | — | Ring 3 `[P1]` backlog placeholders |
+| `tests/e2e/flagsmith.e2e.test.ts` | `4 passed (4)` | `11259ms` | Live Docker Flagsmith `v2.295.2` + `flagsmith` CLI `v2.0.0` (`E2E-1`–`E2E-4`) |
 
-### Intentionally Deferred `P1` Backlog (`3` items)
+### Intentionally Deferred `P1` Backlog (`26` items across spec v2.0)
 
-- `RDY-6` `[P1]`: Unhealthy Feature Health -> `BLOCKED` (`HEALTH_UNHEALTHY`)
-- `SCN-13` `[P1]`: Same-file `const` string binding resolution
-- `SCN-14` `[P1]`: Early-return guards (`if (flag) { return A } return B`)
+Ring 3 stretch capabilities and P1 enhancements (`RDY-6`, `SCN-13`, `SCN-14`, CI/PR integration, ledger, workspace scan, and related backlog items) remain gated as `it.todo` in Vitest (`BACKLOG=26`, tracked under `TRC-1`).
 
-All `101` `[P0]` requirements are `PASS` with `0` failures.
+All `136` `[P0]` requirements are `PASS` with `0` failures.
 
 ---
 
@@ -59,8 +65,8 @@ All `101` `[P0]` requirements are `PASS` with `0` failures.
 
 ### Step-by-Step Outcome
 
-1. **Inspect (`exit 0`):** `flaggrad experiment inspect 4 --environment Qc5m7bw7NjVmdzsNnNpaF5 --json` returned `status: "completed"`, `resultsAvailable: true`, `sample: "sufficient"`, `srm: "unknown"`, `srmPValue: null`, `isFinal: false`, variants `["control", "express"]`.
-2. **Dry-run readiness & codemod scan (`exit 11` -> `NEEDS_REVIEW`):** `flaggrad graduate checkout_skill_1795861932264 --experiment 4 --environment Qc5m7bw7NjVmdzsNnNpaF5 --environments Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v --winner express --dry-run --json` surfaced `ENV_DISAGREEMENT` and `SRM_UNKNOWN` (Flagsmith `2.295.2` resets `srm_p_value` to `null` after 100% winner rollout).
+1. **Inspect (`exit 0`):** `flaggrad experiment inspect 4 --environment <PROD_ENV_KEY> --json` returned `status: "completed"`, `resultsAvailable: true`, `sample: "sufficient"`, `srm: "unknown"`, `srmPValue: null`, `isFinal: false`, variants `["control", "express"]`.
+2. **Dry-run readiness & codemod scan (`exit 11` -> `NEEDS_REVIEW`):** `flaggrad graduate checkout_skill_1795861932264 --experiment 4 --environment <PROD_ENV_KEY> --environments <PROD_ENV_KEY>,<DEV_ENV_KEY> --winner express --dry-run --json` surfaced `ENV_DISAGREEMENT` and `SRM_UNKNOWN` (Flagsmith `2.295.2` resets `srm_p_value` to `null` after 100% winner rollout).
    - *Live bug caught & fixed during Step 2:* Invoking `~/.local/bin/flaggrad` via symlink exited silently because `src/bin.ts` compared `import.meta.url` to `pathToFileURL(process.argv[1]).href` without resolving symlinks. Updated `src/bin.ts` to use `fs.realpathSync(process.argv[1])`, rebuilt (`npm run build`), and resumed the workflow.
 3. **Checkpoint 1 — Plan generation (`exit 0`):** With `--ack ENV_DISAGREEMENT,SRM_UNKNOWN --out graduation-plan.json`, `flaggrad graduate` returned `decision: "READY_AFTER_MANUAL_REVIEW"`, `planHash: 0fe164d4d8849f3b85cb750e774330e6fcdce9383a9dd663967ff68a26eaf3a7`, approval token `0fe164d4d884`, target `src/checkout.ts`, `affectedTests: []`, and stopped for user approval.
 4. **Apply, verify, commit — Checkpoint 2 (`exit 0`):**

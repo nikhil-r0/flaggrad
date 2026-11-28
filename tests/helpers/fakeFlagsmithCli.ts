@@ -16,11 +16,14 @@ export interface FakeFlagsmithOptions {
   cliVersion?: string;
   experiment?: unknown;
   experimentsById?: Record<string, unknown>;
+  experimentsList?: unknown;
   experimentResults?: unknown;
   feature?: unknown;
   featureList?: unknown;
   projectFeature?: unknown;
   projectTags?: unknown;
+  projectEnvironments?: unknown;
+  warehouseConnections?: unknown;
   flagsByEnv?: Record<string, unknown>;
   dependents?: unknown;
   healthEvents?: unknown;
@@ -72,12 +75,37 @@ export class FakeFlagsmithCli implements FlagsmithClient {
     return structuredClone(this.opts.projectTags ?? loadCaptured("project-tags.json"));
   }
 
+  async listProjectEnvironments(projectId: string): Promise<unknown> {
+    this.recordRead("listProjectEnvironments", projectId);
+    return structuredClone(
+      this.opts.projectEnvironments ?? loadCaptured("environments.json"),
+    );
+  }
+
+  async listExperiments(envKey: string): Promise<unknown> {
+    this.recordRead("listExperiments", envKey);
+    return structuredClone(
+      this.opts.experimentsList ?? loadCaptured("experiments-list.json"),
+    );
+  }
+
+  async getWarehouseConnections(envKey: string): Promise<unknown> {
+    this.recordRead("getWarehouseConnections", envKey);
+    return structuredClone(
+      this.opts.warehouseConnections ?? loadCaptured("warehouse-connections.json"),
+    );
+  }
+
   async getFlagInEnvironment(feature: string, envKey: string): Promise<unknown> {
     this.recordRead("getFlagInEnvironment", feature, envKey);
     if (this.opts.flagsByEnv && envKey in this.opts.flagsByEnv) {
       return structuredClone(this.opts.flagsByEnv[envKey]);
     }
-    if (envKey.toLowerCase().includes("dev") || envKey === "ConfXg6L4TVgv3Fgmnum2v") {
+    if (
+      envKey.toLowerCase().includes("dev") ||
+      envKey === "ConfXg6L4TVgv3Fgmnum2v" ||
+      envKey === "<DEV_ENV_KEY>"
+    ) {
       return loadCaptured("flag-dev.json");
     }
     return loadCaptured("flag-prod.json");

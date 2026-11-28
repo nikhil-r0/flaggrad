@@ -19,11 +19,14 @@ export type ReasonCode =
   | "PROTECTED_FLAG"
   | "WINNER_MISSING"
   | "WINNER_INVALID"
+  | "WINNER_VALUE_UNKNOWN"
+  | "WINNER_DIFFERS_FROM_ROLLOUT"
   | "ALREADY_ARCHIVED"
   | "NO_CODE_REFERENCES"
   | "NO_APPLICABLE_CODEMOD"
   | "ENVIRONMENT_NOT_FOUND"
   | "HEALTH_UNHEALTHY"
+  | "RESULTS_NOT_FINAL"
   | "ENV_DISAGREEMENT"
   | "ENV_STATE_UNKNOWN"
   | "SEGMENT_OVERRIDES_PRESENT"
@@ -42,14 +45,20 @@ export interface Reason {
 }
 
 export type Winner =
-  | { kind: "boolean"; value: boolean }
-  | { kind: "variant"; value: string };
+  | { kind: "boolean"; enabled: boolean }
+  | { kind: "variant"; key: string; value: string | number | boolean };
+
+export interface VariationSpec {
+  key: string;
+  value?: string | number | boolean | null;
+  valueKnown: boolean;
+}
 
 export interface InstanceIdentity {
   apiUrl: string;
   organisationId: string;
   projectId: string;
-  environmentKey: string;
+  environmentId: string;
 }
 
 export interface TagEvidence {
@@ -69,6 +78,7 @@ export interface FlagEvidence {
   archived: boolean | "unknown";
   tags: TagEvidenceResult;
   variants: string[];
+  variations?: VariationSpec[];
   controlValue?: string | number | boolean | null;
 }
 
@@ -88,13 +98,33 @@ export interface ExperimentEvidence {
   status: ExperimentStatusEvidence;
   variants: string[];
   controlVariant?: string;
+  rolloutDecision?: "control" | "variant" | null;
+  rolloutVariantId?: number | null;
+  rolloutKey?: string | null;
   resultsAvailable: boolean;
   srm: SrmStatus;
   srmPValue?: number | null;
+  exposures?: Record<string, number>;
   sample: SampleStatus;
   asOf?: string | null;
-  isFinal?: boolean;
+  isFinal?: boolean | "unknown";
   fetchedAt?: string;
+}
+
+export type SrmSource = "live" | "snapshot" | "none";
+
+export interface SrmSnapshot {
+  version: 1;
+  instance: InstanceIdentity;
+  experimentId: string;
+  capturedAt: string;
+  results: {
+    asOf: string | null;
+    isFinal: boolean;
+    srmPValue: number | null;
+    exposures: Record<string, number>;
+  };
+  contentHash: string;
 }
 
 export type ServedState =
@@ -112,6 +142,7 @@ export type IdentityOverridesEvidence =
 export interface EnvironmentEvidence {
   key: string;
   name?: string;
+  id?: string;
   enabled: boolean | "unknown";
   served: ServedState;
   segmentOverrides: SegmentOverrideEvidence;
@@ -150,6 +181,9 @@ export type UncertainReason =
   | "react_hook"
   | "unclassified_literal"
   | "unparseable_file"
+  | "literal_matches_no_variant"
+  | "literal_type_mismatch"
+  | "unverified_receiver"
   | "winner_kind_mismatch";
 
 export type ScanFinding =
@@ -201,6 +235,8 @@ export interface ReadinessInput {
   flag: FlagEvidence;
   experiment: ExperimentEvidence;
   winner: Winner | null;
+  winnerResolutionError?: "WINNER_MISSING" | "WINNER_INVALID" | "WINNER_VALUE_UNKNOWN";
+  snapshot?: SrmSnapshot | null;
   environments: EnvironmentEvidence[];
   relevantEnvironments?: string[];
   dependencies: DependenciesEvidence;
@@ -212,6 +248,7 @@ export interface ReadinessInput {
 export interface ReadinessReport {
   decision: Decision;
   reasons: Reason[];
+  srmSource: SrmSource;
   unverified: string[];
   notes: string[];
 }
@@ -249,19 +286,23 @@ export interface PlanFileEntry {
 }
 
 export interface GraduationPlan {
-  version: 1;
+  version: 2;
   instance: InstanceIdentity;
   flag: string;
   experimentId: string;
   environment: string;
+  environmentsChecked?: string[];
   winner: Winner;
   decision: Exclude<Decision, "BLOCKED">;
   reasons: Reason[];
   unverified: string[];
+  srmSource: SrmSource;
   evidenceHash: string;
   repo: { commit: string; dirty: boolean };
   files: PlanFileEntry[];
   affectedTests: string[];
+  createdAt: string;
+  expiresAt: string;
   planHash: string;
 }
 
@@ -280,12 +321,40 @@ export interface FlagsmithClient {
   listFeatures(opts?: { includeArchived?: boolean }): Promise<unknown>;
   getProjectFeature(projectId: string, featureId: number): Promise<unknown>;
   listProjectTags(projectId: string): Promise<unknown>;
+  listProjectEnvironments?(projectId: string): Promise<unknown>;
   getFlagInEnvironment(feature: string, envKey: string): Promise<unknown>;
   getExperiment(envKey: string, experimentId: string): Promise<unknown>;
   getExperimentResults(envKey: string, experimentId: string): Promise<unknown>;
+  listExperiments?(envKey: string): Promise<unknown>;
+  getWarehouseConnections?(envKey: string): Promise<unknown>;
   getFeatureDependents(envKey: string, featureId: number): Promise<unknown>;
   getFeatureHealthEvents?(projectId: string): Promise<unknown>;
   archiveFeature(name: string): Promise<void>;
+}
+
+export interface DoctorCheckResult {
+  id: string;
+  status: "pass" | "warn" | "fail";
+  message: string;
+  hint?: string;
+}
+
+export interface CandidateItem {
+  experimentId: string;
+  flag: string;
+  rolloutVariant: string | null;
+  status: string;
+  state:
+    | "archived_but_referenced"
+    | "ready_to_graduate"
+    | "graduated_pending_archive"
+    | "protected"
+    | "done";
+  refs: {
+    supported: number;
+    uncertain: number;
+    test: number;
+  };
 }
 
 export interface CliEnvelope {
@@ -299,11 +368,15 @@ export interface CliEnvelope {
     file?: string;
     token: string;
     planHash: string;
+    expiresAt: string;
     files: string[];
     affectedTests: string[];
     diff?: string[];
   };
   experiment?: unknown;
+  snapshot?: unknown;
+  checks?: DoctorCheckResult[];
+  candidates?: CandidateItem[];
   archive?: {
     archived: boolean;
     ref: string;
@@ -311,6 +384,12 @@ export interface CliEnvelope {
     filesScanned: number;
     warnings: string[];
     scopeNote: string;
+  };
+  verify?: {
+    command: string;
+    passed: boolean;
+    exitCode: number | null;
+    outputTail?: string[];
   };
   error?: {
     code: string;

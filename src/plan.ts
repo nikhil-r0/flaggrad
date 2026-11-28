@@ -4,15 +4,16 @@ import type {
   EnvironmentEvidence,
   ExperimentEvidence,
   FlagEvidence,
+  FlagsmithClient,
   GraduationPlan,
   HealthEvidence,
   PlanFileEntry,
   ReadinessInput,
   ReadinessReport,
   RepoGateway,
-  FlagsmithClient,
   ServedState,
   TagEvidence,
+  VariationSpec,
 } from "./types.js";
 
 export interface BuildPlanInput {
@@ -22,6 +23,8 @@ export interface BuildPlanInput {
   environmentsChecked?: string[];
   files: PlanFileEntry[];
   affectedTests: string[];
+  ttlHours?: number;
+  now?: () => Date;
 }
 
 function sha256(text: string): string {
@@ -53,7 +56,7 @@ export function computeEvidenceHash(input: ReadinessInput): string {
       apiUrl: input.instance.apiUrl,
       organisationId: input.instance.organisationId,
       projectId: input.instance.projectId,
-      environmentKey: input.instance.environmentKey,
+      environmentId: input.instance.environmentId,
     },
     flag: {
       id: input.flag.id,
@@ -68,6 +71,7 @@ export function computeEvidenceHash(input: ReadinessInput): string {
             }
           : input.flag.tags,
       variants: [...input.flag.variants],
+      ...(input.flag.variations ? { variations: input.flag.variations } : {}),
     },
     experiment: {
       id: input.experiment.id,
@@ -76,13 +80,16 @@ export function computeEvidenceHash(input: ReadinessInput): string {
       status: input.experiment.status,
       variants: [...input.experiment.variants],
       controlVariant: input.experiment.controlVariant ?? null,
+      rolloutDecision: input.experiment.rolloutDecision ?? null,
+      rolloutKey: input.experiment.rolloutKey ?? null,
       resultsAvailable: input.experiment.resultsAvailable,
       srm: input.experiment.srm,
       srmPValue: input.experiment.srmPValue ?? null,
       sample: input.experiment.sample,
       asOf: input.experiment.asOf ?? null,
-      isFinal: input.experiment.isFinal ?? false,
+      isFinal: input.experiment.isFinal ?? "unknown",
     },
+    srmSnapshotHash: input.snapshot?.contentHash ?? null,
     winner: input.winner,
     environments: [...input.environments]
       .sort((a, b) => a.key.localeCompare(b.key))
@@ -113,14 +120,18 @@ export function buildPlan(input: BuildPlanInput): GraduationPlan {
     throw new Error("Cannot build a graduation plan without a winner.");
   }
 
-  const basePlan: Omit<GraduationPlan, "planHash"> & {
-    environmentsChecked?: string[];
-  } = {
-    version: 1,
+  const clock = input.now ?? (() => new Date());
+  const createdDate = clock();
+  const ttlHours = input.ttlHours ?? 24;
+  const expiresDate = new Date(createdDate.getTime() + ttlHours * 3600_000);
+
+  const basePlan: Omit<GraduationPlan, "planHash"> = {
+    version: 2,
     instance: { ...input.readinessInput.instance },
     flag: input.readinessInput.flag.name,
     experimentId: input.readinessInput.experiment.id,
     environment: input.environment,
+    ...(input.environmentsChecked ? { environmentsChecked: input.environmentsChecked } : {}),
     winner: input.readinessInput.winner,
     decision: input.report.decision,
     reasons: input.report.reasons.map((r) => ({
@@ -128,6 +139,7 @@ export function buildPlan(input: BuildPlanInput): GraduationPlan {
       details: [...r.details],
     })),
     unverified: [...input.report.unverified],
+    srmSource: input.report.srmSource,
     evidenceHash: computeEvidenceHash(input.readinessInput),
     repo: {
       commit: input.readinessInput.code.commit,
@@ -135,30 +147,41 @@ export function buildPlan(input: BuildPlanInput): GraduationPlan {
     },
     files: input.files.map((f) => ({ ...f })),
     affectedTests: [...input.affectedTests],
-    ...(input.environmentsChecked ? { environmentsChecked: input.environmentsChecked } : {}),
+    createdAt: createdDate.toISOString(),
+    expiresAt: expiresDate.toISOString(),
   };
 
   const planHash = computePlanHash(basePlan);
   return { ...basePlan, planHash };
 }
 
-export function renderDecisionRecord(plan: GraduationPlan): string {
+export interface DecisionRecordVerifyInfo {
+  command: string;
+  passed: boolean;
+  exitCode?: number | null;
+}
+
+export function renderDecisionRecord(
+  plan: GraduationPlan,
+  verifyInfo?: DecisionRecordVerifyInfo,
+): string {
   const winnerLabel =
     plan.winner.kind === "boolean"
-      ? plan.winner.value
+      ? plan.winner.enabled
         ? "enabled (on)"
         : "disabled (off)"
-      : `variant "${plan.winner.value}"`;
+      : `key "${plan.winner.key}" (value: ${JSON.stringify(plan.winner.value)})`;
 
   const lines: string[] = [
     `# FlagGrad Decision Record: \`${plan.flag}\``,
     "",
-    `- **Instance:** \`${plan.instance.apiUrl}\` (org \`${plan.instance.organisationId}\`, project \`${plan.instance.projectId}\`)`,
+    `- **Instance:** \`${plan.instance.apiUrl}\` (org \`${plan.instance.organisationId}\`, project \`${plan.instance.projectId}\`, envId \`${plan.instance.environmentId}\`)`,
     `- **Experiment:** \`${plan.experimentId}\` (environment \`${plan.environment}\`)`,
     `- **Selected Winner:** ${winnerLabel}`,
     `- **Readiness Decision:** \`${plan.decision}\``,
+    `- **SRM Source:** \`${plan.srmSource}\``,
     `- **Verified Scope:** \`${plan.repo.commit}\` (dirty: \`${plan.repo.dirty}\`)`,
-    `- **Plan Hash:** \`${plan.planHash}\` (approval token: \`${plan.planHash.slice(0, 12)}\`)`,
+    `- **Plan Hash / Expires:** \`${plan.planHash}\` (approval token: \`${plan.planHash.slice(0, 12)}\`, expires \`${plan.expiresAt}\`)`,
     "",
     "## Readiness Reasons",
   ];
@@ -190,10 +213,19 @@ export function renderDecisionRecord(plan: GraduationPlan): string {
     for (const t of plan.affectedTests) lines.push(`- \`${t}\``);
   }
 
+  if (verifyInfo) {
+    lines.push(
+      "",
+      "## Verification",
+      `- Command: \`${verifyInfo.command}\` — **${verifyInfo.passed ? "PASSED" : `FAILED (exit ${verifyInfo.exitCode ?? 1})`}**`,
+    );
+  }
+
   lines.push(
     "",
-    "## Archival Notice",
-    "Flag archival is a separate post-deploy step (`flaggrad archive --confirm-deployed`) and must only run after this migration is merged and deployed.",
+    "## Revert & Archival Notice",
+    `- **Revert:** \`git revert ${plan.repo.commit}\` (the flag stays unarchived until the archive step runs).`,
+    "- **Archival:** Flag archival is a separate post-deploy step (`flaggrad archive --confirm-deployed`) and must only run after this migration is merged and deployed.",
   );
 
   return lines.join("\n");
@@ -205,17 +237,67 @@ function asRec(v: unknown): Record<string, unknown> | null {
     : null;
 }
 
-// Pure evidence extraction from FlagsmithClient responses (keeps plan.ts free of adapter imports per ADP-7)
+interface EnvCatalogEntry {
+  id: string;
+  name: string;
+  apiKey: string;
+}
+
+function parseEnvCatalog(rawEnvs: unknown): EnvCatalogEntry[] {
+  const list = Array.isArray(rawEnvs)
+    ? rawEnvs
+    : Array.isArray(asRec(rawEnvs)?.results)
+      ? (asRec(rawEnvs)!.results as unknown[])
+      : [];
+  const out: EnvCatalogEntry[] = [];
+  for (const item of list) {
+    const r = asRec(item);
+    if (!r || typeof r.api_key !== "string") continue;
+    out.push({
+      id: typeof r.id === "number" || typeof r.id === "string" ? String(r.id) : r.api_key,
+      name: typeof r.name === "string" ? r.name : String(r.id ?? r.api_key),
+      apiKey: r.api_key,
+    });
+  }
+  return out;
+}
+
+function resolveEnvApiKeyAndLabel(
+  ref: string,
+  catalog: EnvCatalogEntry[],
+): { apiKey: string; label: string } {
+  const lower = ref.toLowerCase();
+  const match = catalog.find(
+    (e) =>
+      e.id.toLowerCase() === lower ||
+      e.name.toLowerCase() === lower ||
+      e.apiKey === ref,
+  );
+  if (match) return { apiKey: match.apiKey, label: match.name };
+  return { apiKey: ref, label: ref };
+}
+
+// Pure evidence extraction matching src/flagsmith/normalizers.ts without importing adapter (ADP-7)
 async function fetchFreshEvidenceHash(
   plan: GraduationPlan,
   flagsmith: FlagsmithClient,
 ): Promise<string> {
-  const envKey = plan.instance.environmentKey || plan.environment;
   const projectId = plan.instance.projectId;
-  const extraEnvs = (plan as GraduationPlan & { environmentsChecked?: string[] })
-    .environmentsChecked;
-  const envKeys =
-    extraEnvs && extraEnvs.length > 0 ? extraEnvs : [envKey];
+  const rawEnvs = flagsmith.listProjectEnvironments
+    ? await flagsmith.listProjectEnvironments(projectId).catch(() => [])
+    : [];
+  const catalog = parseEnvCatalog(rawEnvs);
+
+  const primaryResolved = resolveEnvApiKeyAndLabel(
+    plan.instance.environmentId || plan.environment,
+    catalog,
+  );
+  const envKey = primaryResolved.apiKey;
+  const checkRefs =
+    plan.environmentsChecked && plan.environmentsChecked.length > 0
+      ? plan.environmentsChecked
+      : [plan.environment];
+  const resolvedChecks = checkRefs.map((ref) => resolveEnvApiKeyAndLabel(ref, catalog));
 
   const [rawExp, rawRes, rawTags] = await Promise.all([
     flagsmith.getExperiment(envKey, plan.experimentId),
@@ -224,21 +306,17 @@ async function fetchFreshEvidenceHash(
   ]);
 
   const expRec = asRec(rawExp);
-  const featFromExp = asRec(expRec?.feature);
-  const featureId =
-    typeof featFromExp?.id === "number" ? featFromExp.id : 0;
-
-  let rawProjFeat: unknown = null;
-  if (featureId > 0) {
-    rawProjFeat = await flagsmith.getProjectFeature(projectId, featureId);
-  } else {
-    rawProjFeat = await flagsmith.getFeature(plan.flag);
-  }
-
+  const cliFeat = await flagsmith.getFeature(plan.flag);
+  const cliFeatId =
+    typeof asRec(cliFeat)?.id === "number" ? (asRec(cliFeat)!.id as number) : 0;
+  const rawProjFeat =
+    cliFeatId > 0
+      ? await flagsmith.getProjectFeature(projectId, cliFeatId)
+      : cliFeat;
   const resolvedFeatId =
     typeof asRec(rawProjFeat)?.id === "number"
       ? (asRec(rawProjFeat)!.id as number)
-      : featureId;
+      : cliFeatId;
 
   const rawDeps =
     resolvedFeatId > 0
@@ -264,13 +342,13 @@ async function fetchFreshEvidenceHash(
   }
 
   const rawFlags = await Promise.all(
-    envKeys.map(async (k) => ({
-      key: k,
-      raw: await flagsmith.getFlagInEnvironment(plan.flag, k),
+    resolvedChecks.map(async (c) => ({
+      label: c.label,
+      raw: await flagsmith.getFlagInEnvironment(plan.flag, c.apiKey),
     })),
   );
 
-  // Normalize flag
+  // Normalize flag & variations
   const pf = asRec(rawProjFeat);
   const tagContainer = asRec(rawTags);
   const tagItemsRaw = Array.isArray(tagContainer?.results)
@@ -303,26 +381,57 @@ async function fetchFreshEvidenceHash(
         ? "standard"
         : "unknown";
   const flagVariants: string[] = [];
+  const flagVariations: VariationSpec[] = [];
   if (fType === "multivariate") {
     flagVariants.push("control");
     const opts = Array.isArray(pf?.multivariate_options)
       ? (pf!.multivariate_options as unknown[])
-      : [];
+      : Array.isArray(pf?.variants)
+        ? (pf!.variants as unknown[])
+        : [];
     for (const o of opts) {
       const or = asRec(o);
+      if (!or) continue;
       const k =
-        typeof or?.key === "string" && or.key
+        typeof or.key === "string" && or.key
           ? or.key
-          : typeof or?.string_value === "string" && or.string_value
+          : typeof or.string_value === "string" && or.string_value
             ? or.string_value
-            : typeof or?.id === "number"
-              ? String(or.id)
-              : null;
-      if (k && !flagVariants.includes(k)) flagVariants.push(k);
+            : typeof or.value === "string" && or.value
+              ? or.value
+              : typeof or.id === "number"
+                ? String(or.id)
+                : null;
+      if (!k) continue;
+      let val: string | number | boolean | null = null;
+      let valueKnown = false;
+      const mvType = typeof or.type === "string" ? or.type.toLowerCase() : "";
+      if (mvType === "int" && typeof or.integer_value === "number") {
+        val = or.integer_value;
+        valueKnown = true;
+      } else if (mvType === "bool" && typeof or.boolean_value === "boolean") {
+        val = or.boolean_value;
+        valueKnown = true;
+      } else if (typeof or.string_value === "string" && or.string_value.length > 0) {
+        val = or.string_value;
+        valueKnown = true;
+      } else if (
+        typeof or.value === "string" ||
+        typeof or.value === "number" ||
+        typeof or.value === "boolean"
+      ) {
+        val = or.value;
+        valueKnown = true;
+      }
+      if (!flagVariants.includes(k)) {
+        flagVariants.push(k);
+        flagVariations.push({ key: k, value: val, valueKnown });
+      }
     }
   } else if (fType === "standard") {
     flagVariants.push("on", "off");
   }
+
   let flagTags: FlagEvidence["tags"];
   if (!pf) {
     flagTags = { status: "unknown", reason: "missing_feature_metadata" };
@@ -371,18 +480,45 @@ async function fetchFreshEvidenceHash(
     archived: typeof pf?.is_archived === "boolean" ? pf.is_archived : "unknown",
     tags: flagTags,
     variants: flagVariants,
+    ...(flagVariations.length > 0 ? { variations: flagVariations } : {}),
   };
 
-  // Normalize experiment (matches normalizeExperiment / evaluateSampleSufficiency)
+  // Normalize experiment
+  const expFeature = asRec(expRec?.feature);
+  const expFeatureId = typeof expFeature?.id === "number" ? expFeature.id : undefined;
+  const expFeatureName = typeof expFeature?.name === "string" ? expFeature.name : undefined;
+  const expOptionKeys = new Map<number, string>();
+  if (expFeature && Array.isArray(expFeature.multivariate_options)) {
+    for (const o of expFeature.multivariate_options as unknown[]) {
+      const or = asRec(o);
+      if (!or || typeof or.id !== "number") continue;
+      const k =
+        typeof or.key === "string" && or.key
+          ? or.key
+          : typeof or.string_value === "string" && or.string_value
+            ? or.string_value
+            : String(or.id);
+      expOptionKeys.set(or.id, k);
+    }
+  }
+  const rdRaw =
+    typeof expRec?.rollout_decision === "string" ? expRec.rollout_decision.toLowerCase() : null;
+  const rolloutDecision: ExperimentEvidence["rolloutDecision"] =
+    rdRaw === "control" ? "control" : rdRaw === "variant" ? "variant" : null;
+  const rolloutVariantId =
+    typeof expRec?.rollout_variant === "number" ? expRec.rollout_variant : null;
+  const rolloutKey =
+    rolloutDecision === "control"
+      ? "control"
+      : rolloutVariantId !== null
+        ? (expOptionKeys.get(rolloutVariantId) ?? String(rolloutVariantId))
+        : null;
+
   const resObj = asRec(asRec(rawRes)?.results) ?? asRec(rawRes);
   const payload = asRec(resObj?.payload);
   const srmRaw = payload?.srm_p_value;
   const srm: ExperimentEvidence["srm"] =
-    typeof srmRaw === "number"
-      ? srmRaw < 0.001
-        ? "fail"
-        : "pass"
-      : "unknown";
+    typeof srmRaw === "number" ? (srmRaw < 0.001 ? "fail" : "pass") : "unknown";
 
   let sample: ExperimentEvidence["sample"] = "unknown";
   const metrics = Array.isArray(payload?.metrics) ? (payload!.metrics as unknown[]) : null;
@@ -396,7 +532,7 @@ async function fetchFreshEvidenceHash(
         }
       }
     }
-    const winnerVar = plan.winner.kind === "variant" ? plan.winner.value : undefined;
+    const winnerVar = plan.winner.kind === "variant" ? plan.winner.key : undefined;
     let anyUnknown = false;
     let anyInsufficient = false;
     for (const m of metrics) {
@@ -422,7 +558,9 @@ async function fetchFreshEvidenceHash(
         continue;
       }
       const agg = typeof mr.metric_id === "number" ? expMetricAgg.get(mr.metric_id) : undefined;
-      const isOcc = agg === "occurrence" || (agg === undefined && asRec(mr.conversions_timeseries) !== null);
+      const isOcc =
+        agg === "occurrence" ||
+        (agg === undefined && asRec(mr.conversions_timeseries) !== null);
       for (const [vk, rawSt] of vsEntries) {
         const st = asRec(rawSt);
         if (!st || typeof st.n !== "number" || !Number.isFinite(st.n)) {
@@ -431,7 +569,8 @@ async function fetchFreshEvidenceHash(
         }
         if (st.n < 50) anyInsufficient = true;
         if (isOcc) {
-          let conv: number | null = typeof st.sum === "number" && Number.isFinite(st.sum) ? st.sum : null;
+          let conv: number | null =
+            typeof st.sum === "number" && Number.isFinite(st.sum) ? st.sum : null;
           if (conv === null) {
             const cts = asRec(mr.conversions_timeseries);
             const pts = cts && Array.isArray(cts.points) ? (cts.points as unknown[]) : null;
@@ -472,9 +611,6 @@ async function fetchFreshEvidenceHash(
     sample = anyUnknown ? "unknown" : anyInsufficient ? "insufficient" : "sufficient";
   }
 
-  const expFeature = asRec(expRec?.feature);
-  const expFeatureId = typeof expFeature?.id === "number" ? expFeature.id : undefined;
-  const expFeatureName = typeof expFeature?.name === "string" ? expFeature.name : undefined;
   const expStatusRaw = typeof expRec?.status === "string" ? expRec.status.toLowerCase() : "";
   const experiment: ExperimentEvidence = {
     id: String(expRec?.id ?? plan.experimentId),
@@ -488,20 +624,23 @@ async function fetchFreshEvidenceHash(
           : "unknown",
     variants: flagVariants,
     ...(flagVariants.includes("control") ? { controlVariant: "control" } : {}),
+    ...(rolloutDecision !== null ? { rolloutDecision } : {}),
+    ...(rolloutVariantId !== null ? { rolloutVariantId } : {}),
+    ...(rolloutKey !== null ? { rolloutKey } : {}),
     resultsAvailable: Boolean(payload),
     srm,
     srmPValue: typeof srmRaw === "number" ? srmRaw : null,
     sample,
     asOf: typeof resObj?.as_of === "string" ? resObj.as_of : null,
-    isFinal: typeof resObj?.is_final === "boolean" ? resObj.is_final : false,
+    isFinal: typeof resObj?.is_final === "boolean" ? resObj.is_final : "unknown",
   };
 
   // Normalize environments
-  const environments: EnvironmentEvidence[] = rawFlags.map(({ key, raw }) => {
+  const environments: EnvironmentEvidence[] = rawFlags.map(({ label, raw }) => {
     const fr = asRec(raw);
     if (!fr) {
       return {
-        key,
+        key: label,
         enabled: "unknown",
         served: { kind: "unknown" },
         segmentOverrides: "unknown",
@@ -541,7 +680,7 @@ async function fetchFreshEvidenceHash(
       }
     }
     return {
-      key,
+      key: label,
       enabled,
       served,
       segmentOverrides:
@@ -600,12 +739,20 @@ async function fetchFreshEvidenceHash(
   });
 }
 
+export interface VerifyCallbackResult {
+  passed: boolean;
+  exitCode: number | null;
+  outputTail: string[];
+}
+
 export interface ApplyPlanOptions {
   plan: GraduationPlan;
   approveToken?: string;
   repo: RepoGateway;
   flagsmith: FlagsmithClient;
+  now?: () => Date;
   recomputeEvidenceHash?: () => Promise<string>;
+  runVerify?: () => Promise<VerifyCallbackResult>;
 }
 
 export interface ApplyPlanResult {
@@ -613,6 +760,7 @@ export interface ApplyPlanResult {
   errorCode?: string;
   message?: string;
   writtenFiles?: string[];
+  verifyResult?: VerifyCallbackResult;
 }
 
 export async function verifyAndApplyPlan(
@@ -647,7 +795,18 @@ export async function verifyAndApplyPlan(
     };
   }
 
-  // 3. Decision readiness check (PLN-7)
+  // 3. Plan expiry check (PLN-11)
+  const clock = options.now ?? (() => new Date());
+  const expiresMs = Date.parse(plan.expiresAt);
+  if (!Number.isFinite(expiresMs) || clock().getTime() > expiresMs) {
+    return {
+      ok: false,
+      errorCode: "PLAN_EXPIRED",
+      message: `Graduation plan expired at ${plan.expiresAt}; regenerate the plan.`,
+    };
+  }
+
+  // 4. Decision readiness check (PLN-7)
   if (
     plan.decision !== "READY_FOR_CODEMOD" &&
     plan.decision !== "READY_AFTER_MANUAL_REVIEW"
@@ -659,7 +818,7 @@ export async function verifyAndApplyPlan(
     };
   }
 
-  // 4. Flagsmith drift check (PLN-4)
+  // 5. Flagsmith drift check (PLN-4)
   const freshHash = options.recomputeEvidenceHash
     ? await options.recomputeEvidenceHash()
     : await fetchFreshEvidenceHash(plan, flagsmith);
@@ -672,7 +831,7 @@ export async function verifyAndApplyPlan(
     };
   }
 
-  // 5. Git repository state checks (PLN-5)
+  // 6. Git repository state checks (PLN-5)
   if (await repo.isDirty()) {
     return {
       ok: false,
@@ -690,6 +849,7 @@ export async function verifyAndApplyPlan(
     };
   }
 
+  const originals: Array<{ path: string; content: string }> = [];
   for (const entry of plan.files) {
     try {
       const current = await repo.readFile(entry.path);
@@ -700,6 +860,7 @@ export async function verifyAndApplyPlan(
           message: `File ${entry.path} changed since plan creation.`,
         };
       }
+      originals.push({ path: entry.path, content: current });
     } catch {
       return {
         ok: false,
@@ -709,10 +870,29 @@ export async function verifyAndApplyPlan(
     }
   }
 
-  // 6. Atomic multi-file write with rollback (PLN-9)
+  // 7. Atomic multi-file write with rollback (PLN-9)
   await repo.writeFilesAtomic(
     plan.files.map((f) => ({ path: f.path, content: f.after })),
   );
+
+  // 8. Optional verification command with automatic restore on failure (VER-1)
+  if (options.runVerify) {
+    const verifyResult = await options.runVerify();
+    if (!verifyResult.passed) {
+      await repo.writeFilesAtomic(originals);
+      return {
+        ok: false,
+        errorCode: "VERIFY_FAILED",
+        message: `Verification failed (exit ${verifyResult.exitCode ?? 1}); restored ${originals.length} file(s).`,
+        verifyResult,
+      };
+    }
+    return {
+      ok: true,
+      writtenFiles: plan.files.map((f) => f.path),
+      verifyResult,
+    };
+  }
 
   return {
     ok: true,

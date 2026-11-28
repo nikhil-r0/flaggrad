@@ -2,7 +2,7 @@
   "_meta": {
     "provenance": "captured",
     "capturedAt": "2026-11-28T09:31:38.821665+00:00",
-    "command": "flagsmith api api/v1/environments/Qc5m7bw7NjVmdzsNnNpaF5/experiments/3/results/ --json"
+    "command": "flagsmith api api/v1/environments/<PROD_ENV_KEY>/experiments/3/results/ --json"
   },
   "data": {
     "results": {

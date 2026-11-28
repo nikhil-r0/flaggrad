@@ -14,6 +14,8 @@ export interface ScanOptions {
     value?: string[];
   };
   receivers?: string[];
+  variantValues?: Array<string | number | boolean>;
+  strictReceivers?: boolean;
 }
 
 const DEFAULT_BOOLEAN_METHODS = ["hasFeature", "isFeatureEnabled"];
@@ -340,20 +342,27 @@ export function scanSources(
                   ts.isConditionalExpression(binTop.parent) &&
                   binTop.parent.condition === binTop
                 ) {
-                  const op =
-                    parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-                      ? "==="
-                      : "!==";
-                  recordSupported({
-                    file: file.path,
-                    line: lineNumberAt(sf, node.getStart(sf)),
-                    kind: "variant_ternary",
-                    method: callInfo.method,
-                    start: binTop.parent.getStart(sf),
-                    end: binTop.parent.getEnd(),
-                    comparedLiteral: otherSide.text,
-                    operator: op,
-                  });
+                  if (
+                    options.variantValues !== undefined &&
+                    !options.variantValues.includes(otherSide.text)
+                  ) {
+                    recordUncertain(node, "literal_matches_no_variant");
+                  } else {
+                    const op =
+                      parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+                        ? "==="
+                        : "!==";
+                    recordSupported({
+                      file: file.path,
+                      line: lineNumberAt(sf, node.getStart(sf)),
+                      kind: "variant_ternary",
+                      method: callInfo.method,
+                      start: binTop.parent.getStart(sf),
+                      end: binTop.parent.getEnd(),
+                      comparedLiteral: otherSide.text,
+                      operator: op,
+                    });
+                  }
                 } else {
                   recordUncertain(node, "unsupported_condition_shape");
                 }

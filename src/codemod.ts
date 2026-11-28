@@ -7,6 +7,7 @@ export interface CodemodInput {
   content: string;
   flagKey: string;
   winner: Winner;
+  variantValues?: Array<string | number | boolean>;
   methods?: {
     boolean?: string[];
     value?: string[];
@@ -109,6 +110,7 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
 
   const scan = scanSources([{ path: file, content }], {
     flagKey,
+    ...(input.variantValues ? { variantValues: input.variantValues } : {}),
     ...(input.methods ? { methods: input.methods } : {}),
     ...(input.receivers ? { receivers: input.receivers } : {}),
   });
@@ -159,7 +161,7 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
       const end = node.getEnd();
       const indent = getLeadingIndent(content, start);
 
-      if (winner.value) {
+      if (winner.enabled) {
         const replacement = formatKeptStatement(
           node.thenStatement,
           content,
@@ -217,7 +219,7 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
           });
           continue;
         }
-        keepTrue = winner.value;
+        keepTrue = winner.enabled;
       } else {
         if (winner.kind !== "variant") {
           skipped.push({
@@ -227,7 +229,7 @@ export function applyCodemod(input: CodemodInput): CodemodResult {
           });
           continue;
         }
-        const equalsLit = winner.value === ref.comparedLiteral;
+        const equalsLit = String(winner.value) === ref.comparedLiteral;
         keepTrue = ref.operator === "===" ? equalsLit : !equalsLit;
       }
 

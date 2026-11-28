@@ -19,7 +19,7 @@ describe("Codemod (CMD-*)", () => {
       file: "src/mismatch.ts",
       content: input,
       flagKey: "f",
-      winner: { kind: "boolean", value: true },
+      winner: { kind: "boolean", enabled: true },
     });
     expect(res.changed).toBe(false);
     expect(res.output).toBe(input);
@@ -31,13 +31,13 @@ describe("Codemod (CMD-*)", () => {
       {
         file: "src/p1.ts",
         flagKey: "k",
-        winner: { kind: "boolean", value: true } as const,
+        winner: { kind: "boolean", enabled: true } as const,
         content: "if (flagsmith.hasFeature('k')) {\n  const x = 1;\n  use(x);\n}\n",
       },
       {
         file: "src/p2.ts",
         flagKey: "k",
-        winner: { kind: "variant", value: "control" } as const,
+        winner: { kind: "variant", key: "control", value: "control" } as const,
         content: "export const a = flagsmith.getValue('k') === 'B' ? 10 : 20;\n",
       },
     ];

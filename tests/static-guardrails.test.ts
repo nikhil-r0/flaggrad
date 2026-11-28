@@ -6,10 +6,13 @@ const ROOT = process.cwd();
 
 const PURE_CORE_FILES = [
   "src/readiness.ts",
+  "src/winner.ts",
   "src/scanner.ts",
   "src/codemod.ts",
   "src/plan.ts",
+  "src/snapshot.ts",
   "src/archive.ts",
+  "src/report.ts",
   "src/cli.ts",
   "src/cliSpec.ts",
 ];
@@ -63,8 +66,48 @@ describe("Static Architecture, Security & Fixture Guardrails", () => {
       expect(content, `${rel} uses eval(`).not.toMatch(/\beval\s*\(/);
       expect(content, `${rel} uses new Function`).not.toMatch(/\bnew\s+Function\b/);
 
-      if (rel !== "src/flagsmith/runner.ts" && rel !== "src/repo.ts") {
+      if (
+        rel !== "src/flagsmith/runner.ts" &&
+        rel !== "src/repo.ts" &&
+        rel !== "src/verify.ts"
+      ) {
         expect(content, `${rel} imports child_process`).not.toMatch(/child_process/);
+      }
+    }
+  });
+
+  it("SEC-5: scrubbed captured fixtures contain zero real SDK keys, tokens, or personal emails", () => {
+    const capturedDir = path.join(ROOT, "tests/fixtures/captured");
+    const files = walkJsonFiles(capturedDir);
+    expect(files.length).toBeGreaterThan(0);
+
+    const forbidden = [
+      /\bQc5m7bw7NjVmdzsNnNpaF5\b/,
+      /\bConfXg6L4TVgv3Fgmnum2v\b/,
+      /\bser\.[A-Za-z0-9]{10,}\b/,
+      /flaggrad-e2e@example\.com/i,
+      /\bApi-Key\s+[A-Za-z0-9._-]+/i,
+    ];
+    for (const full of files) {
+      const content = fs.readFileSync(full, "utf8");
+      for (const re of forbidden) {
+        expect(content, `${path.basename(full)} matched ${re}`).not.toMatch(re);
+      }
+    }
+  });
+
+  it("SEC-6: src/ contains zero network client imports or fetch calls", () => {
+    const srcFiles = walkTsFiles(path.join(ROOT, "src"));
+    const netPatterns = [
+      /from\s+["'](?:node:)?(?:https?|net|dgram|tls|undici)["']/,
+      /\bfetch\s*\(/,
+      /\bnew\s+WebSocket\b/,
+    ];
+    for (const full of srcFiles) {
+      const rel = path.relative(ROOT, full).replace(/\\/g, "/");
+      const content = fs.readFileSync(full, "utf8");
+      for (const re of netPatterns) {
+        expect(content, `${rel} matched network pattern ${re}`).not.toMatch(re);
       }
     }
   });

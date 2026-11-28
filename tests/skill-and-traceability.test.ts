@@ -98,6 +98,12 @@ describe("Agent Skill & Spec Traceability (SKL-*, TRC-1)", () => {
     }
   });
 
+  it("SKL-7: first command in workflow is flaggrad doctor --json and states fail stops the job", () => {
+    const { flaggradLines, body } = parseSkill();
+    expect(flaggradLines[0]).toMatch(/^flaggrad\s+doctor\b.*--json/);
+    expect(body.toLowerCase()).toContain("stop");
+  });
+
   it("TRC-1: every requirement ID in spec.md has at least one mapped test", () => {
     const spec = fs.readFileSync(path.join(ROOT, "spec.md"), "utf8");
     const specIds = new Set<string>();

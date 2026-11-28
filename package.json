@@ -14,6 +14,7 @@
     "test": "vitest run --config vitest.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "seed:demo": "node scripts/seed-flagsmith.mjs",
+    "verify:quickstart": "node scripts/verify-quickstart.mjs",
     "status": "tsx scripts/status.ts",
     "gate": "npm run typecheck && npm run test && npm run test:e2e && npm run status"
   },

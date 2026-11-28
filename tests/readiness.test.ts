@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { evaluateReadiness } from "../src/readiness.js";
+import { buildSrmSnapshot } from "../src/snapshot.js";
 import type { Decision, ReadinessInput, ReasonCode } from "../src/types.js";
 import { deepFreeze, makeReadyInput } from "./helpers/evidenceFactory.js";
 
@@ -96,13 +97,13 @@ describe("Readiness Engine (RDY-*)", () => {
     expect(missing.reasons.map((r) => r.code)).toContain("WINNER_MISSING");
 
     const wrongKind = evaluateReadiness(
-      makeReadyInput({ winner: { kind: "boolean", value: true } }),
+      makeReadyInput({ winner: { kind: "boolean", enabled: true } }),
     );
     expect(wrongKind.decision).toBe("BLOCKED");
     expect(wrongKind.reasons.map((r) => r.code)).toContain("WINNER_INVALID");
 
     const unknownVar = evaluateReadiness(
-      makeReadyInput({ winner: { kind: "variant", value: "Z" } }),
+      makeReadyInput({ winner: { kind: "variant", key: "Z", value: "Z" } }),
     );
     expect(unknownVar.decision).toBe("BLOCKED");
     expect(unknownVar.reasons.map((r) => r.code)).toContain("WINNER_INVALID");
@@ -177,7 +178,7 @@ describe("Readiness Engine (RDY-*)", () => {
     const rAll = evaluateReadiness(withSplitDev);
     expect(rAll.decision).toBe("NEEDS_REVIEW");
     expect(rAll.reasons.find((r) => r.code === "ENV_DISAGREEMENT")?.details).toContain(
-      "development",
+      "Development",
     );
 
     const rFiltered = evaluateReadiness({
@@ -436,12 +437,85 @@ describe("Readiness Engine (RDY-*)", () => {
     expect(a).toEqual(b);
   });
 
-  it("RDY-21: notes include verified scope, as_of freshness, and never claim 'safe to delete/remove'", () => {
+  it("RDY-21: notes include verified scope, as_of freshness, SRM source, and never claim 'safe to delete/remove'", () => {
     const report = evaluateReadiness(makeReadyInput());
     const fullText = JSON.stringify(report).toLowerCase();
     expect(report.notes.join("\n")).toContain("main@abc123def456");
     expect(report.notes.join("\n")).toContain("2026-11-28T09:30:35.789387Z");
+    expect(report.notes.join("\n")).toContain("SRM source: live");
     expect(fullText).not.toContain("safe to delete");
     expect(fullText).not.toContain("safe to remove");
+  });
+
+  it("RDY-22: results.is_final === false or unreadable yields RESULTS_NOT_FINAL (review)", () => {
+    const notFinal = evaluateReadiness(
+      makeReadyInput({
+        experiment: { ...makeReadyInput().experiment, isFinal: false },
+      }),
+    );
+    expect(notFinal.decision).toBe("NEEDS_REVIEW");
+    expect(notFinal.reasons.map((r) => r.code)).toContain("RESULTS_NOT_FINAL");
+
+    const unreadableFinal = evaluateReadiness(
+      makeReadyInput({
+        experiment: { ...makeReadyInput().experiment, isFinal: "unknown" },
+      }),
+    );
+    expect(unreadableFinal.reasons.map((r) => r.code)).toContain("RESULTS_NOT_FINAL");
+  });
+
+  it("RDY-23: valid snapshot lifts SRM_UNKNOWN with srmSource=snapshot while failing snapshot keeps BLOCKED; live SRM always wins", () => {
+    const base = makeReadyInput();
+    // Dynamically build a valid snapshot matching makeReadyInput().instance and experiment.id
+    const snap = buildSrmSnapshot({
+      instance: base.instance,
+      experimentId: base.experiment.id,
+      results: {
+        asOf: "2026-11-28T09:29:00Z",
+        isFinal: false,
+        srmPValue: 0.42,
+        exposures: { control: 100, B: 100 },
+      },
+      now: () => new Date("2026-11-28T09:29:30Z"),
+    });
+
+    const lifted = evaluateReadiness(
+      makeReadyInput({
+        experiment: { ...base.experiment, srm: "unknown", srmPValue: null },
+        snapshot: snap,
+      }),
+    );
+    expect(lifted.decision).toBe("READY_FOR_CODEMOD");
+    expect(lifted.srmSource).toBe("snapshot");
+    expect(lifted.notes.join("\n")).toContain("SRM source: snapshot");
+
+    // Live non-null always wins over snapshot
+    const liveFailWins = evaluateReadiness(
+      makeReadyInput({
+        experiment: { ...base.experiment, srm: "fail", srmPValue: 0.0001 },
+        snapshot: snap,
+      }),
+    );
+    expect(liveFailWins.decision).toBe("BLOCKED");
+    expect(liveFailWins.srmSource).toBe("live");
+    expect(liveFailWins.reasons.map((r) => r.code)).toContain("SRM_FAILED");
+  });
+
+  it.todo("RDY-24 [P1]: derived chi-square informational note when SRM unavailable");
+
+  it("RDY-25: explicit winner differing from completion rollout yields WINNER_DIFFERS_FROM_ROLLOUT (review)", () => {
+    const diffRollout = evaluateReadiness(
+      makeReadyInput({
+        winner: { kind: "variant", key: "control", value: "control" },
+        environments: makeReadyInput().environments.map((e) => ({
+          ...e,
+          served: { kind: "variant", value: "control" },
+        })),
+      }),
+    );
+    expect(diffRollout.decision).toBe("NEEDS_REVIEW");
+    expect(diffRollout.reasons.map((r) => r.code)).toContain(
+      "WINNER_DIFFERS_FROM_ROLLOUT",
+    );
   });
 });

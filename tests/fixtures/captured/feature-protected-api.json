@@ -20,11 +20,11 @@
     "owners": [
       {
         "id": 1,
-        "email": "flaggrad-e2e@example.com",
+        "email": "bot@flaggrad.placeholder",
         "first_name": "FlagGrad",
         "last_name": "Bot",
         "last_login": "2026-11-28T09:32:15.331980Z",
-        "uuid": "6affbfc1-85d6-4e42-a1ee-787dec19b540"
+        "uuid": "00000000-0000-0000-0000-000000000001"
       }
     ],
     "group_owners": [],

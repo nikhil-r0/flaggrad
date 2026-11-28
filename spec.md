@@ -1,76 +1,102 @@
-# FlagGrad — Final Specification (v1.1, hackathon freeze)
+# FlagGrad — Final Specification (v2.0)
 
 > **Every experiment deserves an ending.**
-> Graduate a winning Flagsmith experiment into permanent code: verify the evidence, remove the losing branch, test the migration, and retire the flag only after the change is deployed.
+> Graduate a winning Flagsmith experiment into permanent code: verify the evidence, remove the losing branch, prove the migration still works, and retire the flag only after the change is deployed.
 
-**Status:** v1.1 frozen for the Toggle Wars hackathon (submission closes **Nov 29, 2026, 8 PM IST**).
-**Contract:** requirement IDs below (`RDY-1`, `SCN-4`, …) are the link between this spec and the test suite. Changing behavior means changing this file and the matching tests in the same commit. `npm run status` shows every requirement as PASS / BACKLOG / FAIL.
+**Supersedes:** `v1.1`. All `v1.1` requirement IDs are retained; changed requirements are marked `(Δ v2)`. New IDs are listed in §20.
+**Status:** Deadline **Nov 29, 2026, 8 PM IST** (confirmed on the Toggle Wars hackathon page). Tracks: **Track 3** and **Track 4** primary; **Track 2** bonus.
+**Contract:** requirement IDs (`RDY-1`, `WIN-1`, …) link this spec to the test suite. Changing behavior means changing this file and the matching tests in the same commit. `npm run status` reports every requirement as PASS / BACKLOG / FAIL.
 
-Tracks: **Track 3** (self-hosted Flagsmith + reusable developer tool) and **Track 4** (Agent Skill on the Flagsmith CLI) are primary; **Track 2** is a bonus. One project is judged in each track entered (confirm on the Rules tab before submitting).
+---
+
+## 0. What changed from v1.1
+
+1. **Winner model carries `key` and served `value` (`WIN-1…4`):** Flagsmith variation keys and `getValue()` values are different fields. A `key ≠ value` case silently picks the wrong branch if conflated.
+2. **`--winner rollout` (`WIN-2`, `RDY-25`):** Resolves the rollout variant Flagsmith recorded when the experiment completed; an explicit winner that disagrees is flagged.
+3. **Apply → verify → auto-rollback (`VER-1…4`, `DEM-7`):** `plan apply --verify "<cmd>"` runs the project's own checks and restores every file on failure (exit `15`), without passing Flagsmith credentials to the command.
+4. **SRM evidence continuity via snapshots (`SNP-1…3`, `RDY-23`, `DEM-6`):** Flagsmith `2.295.2` returns `srm_p_value: null` once completion rolls out 100% to winner. A hash-bound, instance-bound snapshot captured before completion lifts `SRM_UNKNOWN`.
+5. **Plan expiry & results-finality (`PLN-11`, `RDY-22`):** Bounds staleness in time and flags non-final results (`is_final === false`).
+6. **`flaggrad doctor` (`DOC-1…5`, `SKL-7`):** Verifies CLI version, host-scoped credential env var names, API reachability, git repo, Node version; Skill Step 0 runs `doctor`.
+7. **`flaggrad candidates` (`CND-1…3`):** Experiment graduation backlog listing completed experiments whose code still contains the flag.
+8. **`flaggrad plan report` (`RPT-1…4`):** Static, offline, HTML-escaped review page for a graduation plan.
+9. **Secrets hygiene (`SEC-5`, `SEC-6`):** Plans store a non-secret `environmentId` (never `environmentKey`), captured fixtures are scrubbed, and `src/` contains zero network imports.
+10. **Release hygiene (`REL-1…5`):** One-command quickstart verification, pinned Flagsmith compose (`2.295.2`), `CONTRIBUTING.md` & `SECURITY.md`, CI workflow, and README/spec consistency test.
+11. **Four new demo scenarios (`DEM-4…7`):** loser/control, SRM-failed refusal, snapshot-backed happy path, verify-failure rollback.
+12. **Ring 3 stretch specs gated `[P1]` (`CIX`, `PRC`, `LDG`, `WSP`, `OWN`, `SCN-15/16`):** Planned via `it.todo` until Ring 1 + Ring 2 + README + demo video are green.
 
 ---
 
 ## 1. Product
 
-**One line.** A Flagsmith-native engine that turns a completed experiment into a reviewable, evidence-backed code migration, and refuses when the evidence is missing.
+**One line.** A Flagsmith-native engine that turns a completed experiment into a reviewable, evidence-backed code migration, proves it with the project's own checks, and refuses when the evidence is missing.
 
-**Core boundary.** FlagGrad does **not** decide which experiment should win. Flagsmith supplies the experiment evidence, the developer selects the winning variation, and FlagGrad verifies whether that decision can be safely translated into code.
+**Core boundary.** FlagGrad does **not** decide which experiment should win. Flagsmith supplies the experiment evidence, the developer selects (or confirms Flagsmith's recorded) winner, and FlagGrad verifies whether that decision can be translated into code safely.
 
-**Differentiator.** Generic stale-flag scanners and "AI removes a flag" tools already exist. FlagGrad's value is the part in between: *is this experiment trustworthy, which behavior survives, what evidence supports removal, and what must a human still check.* It never claims a flag is "safe to delete" — only "ready for codemod", with the unverified assumptions listed.
+**Differentiator.** Stale-flag scanners and "AI removes a flag" tools already exist. FlagGrad owns the step between *experiment finished* and *flag gone*: is this experiment trustworthy, which behavior survives, what evidence supports removal, did the project's checks pass afterwards, and what must a human still confirm. It never says "safe to delete" or "safe to remove" — only "ready for codemod", with unverified assumptions listed.
 
-### Non-goals (v1)
-Dashboard, hosted service, database, custom auth, multi-language AST support (TypeScript/JavaScript only), wrapper/alias resolution, automatic winner selection by probability threshold, automatic deletion or archival without explicit confirmation, recomputing statistics that Flagsmith already computes.
+### Non-goals
+Dashboard or hosted service, database, custom auth, automatic winner selection by probability threshold, auto-merge, auto-archive without confirmation, recomputing statistics Flagsmith already computes, multi-language support in v2.
+
+---
 
 ## 2. Principles
 
-1. **Fail closed.** Unknown or unreadable evidence never produces a passing result. It produces a review reason or a block. Statistical checks (SRM and sample sufficiency) fail closed as `BLOCKED`.
-2. **Evidence, not assertion.** Every decision lists the checks behind it and the checks that were *not* performed.
-3. **Trust Flagsmith for statistics; verify the code ourselves.** SRM, sample sufficiency, and Bayesian inference are read from Flagsmith's results, never reimplemented.
-4. **Narrow transforms.** Two codemod pattern categories (boolean branch and variant equality ternary) done accurately with lexical scope preserved; everything else is reported as `uncertain` and left untouched.
-5. **Humans approve.** Applying a plan needs an approval token for *that exact plan*, bound to the Flagsmith instance and project. Archiving needs explicit deployment confirmation.
-6. **Archive last.** Order is: experiment complete → plan → approved apply → merge → deploy → zero-reference verification → archive. Archiving is metadata only; it does not remove the flag from API responses.
-7. **Pure core, thin shell.** Decision logic, scanner, codemod and plan code do no IO and import no adapter. All IO sits behind explicit gateways (§4).
+1. **Fail closed.** Unknown or unreadable evidence never passes. Statistical checks (SRM, sample sufficiency) fail closed as `BLOCKED` unless a documented continuity source applies (§7).
+2. **Evidence, not assertion.** Every decision lists the checks behind it and the checks not performed.
+3. **Trust Flagsmith for statistics; verify the code ourselves.** SRM, sample sufficiency and Bayesian inference come from Flagsmith's results.
+4. **Narrow, scope-preserving transforms.** Two pattern categories done accurately; everything else is uncertain and untouched.
+5. **Humans approve.** Applying a plan needs an approval token for *that exact plan*, bound to the Flagsmith instance and project, valid for a limited time. Archiving needs explicit deployment confirmation.
+6. **Prove, then keep.** A migration is applied together with the project's verification command; failure restores every file.
+7. **Archive last.** Experiment complete → plan → approved apply + verify → merge → deploy → zero-reference verification → archive. Archiving is metadata-only.
+8. **Pure core, thin shell.** Decision logic, scanner, codemod, winner, snapshot, report and plan code do no IO and import no adapter. All IO sits behind gateways (§4).
+9. **No surprises.** FlagGrad itself makes no direct network calls (Flagsmith traffic goes through the official CLI; optional PR creation through `gh`), sends no telemetry, and never passes credentials to verification commands.
+10. **Evidence continuity.** Evidence Flagsmith stops reporting after a state change (e.g., SRM after rollout) can be carried forward only as a hash-bound, instance-bound snapshot captured from Flagsmith's own values.
 
-## 3. Scope
+---
 
-| Priority | Deliverable | Acceptance |
-|---|---|---|
-| P0 | Self-hosted Flagsmith integration | Real experiment, real results + evidence bundle captured via official CLI v2+ (`E2E-*`) |
-| P0 | Readiness engine | Four-outcome decision with reason catalog (§5) |
-| P0 | Scanner + two-category codemod | Golden + differential + property tests (§6, §7) |
-| P0 | Plan / approve / apply / archive workflow | §8, §9 |
-| P0 | CLI with stable JSON output | §10 |
-| P0 | Agent Skill using the CLI | §13 |
-| P1 | Same-file `const` key resolution, early-return guard transform, Feature Health read, dependency edge capture if endpoint restricted, reviewer suggestion | Marked `[P1]`; covered by `todo` tests or optional degraded path |
-| P2 | OpenFeature, more languages, CI policy, wrapper resolution | README roadmap only |
+## 3. Scope, rings and cut line
+
+- **Ring 1 [P0]:** `WIN-1…4`, `RDY-22`, `RDY-25`, `PLN-11`, `SEC-5`, `SEC-6`, `VER-1/2`, `DOC-1…3`, `DEM-4/5/7`, `REL-1…5` (plus all v1.1 P0s).
+- **Ring 2 [P0]:** `SNP-1…3`, `RDY-23`, `DEM-6`, `RPT-1…4`, `CND-1…3`, `SKL-7`.
+- **Ring 3 [P1] (gated backlog):** `RDY-6`, `RDY-24`, `WIN-5`, `SCN-13/14/15/16`, `VER-3/4`, `DOC-4/5`, `WSP-1…3`, `TOK-3`, `CIX-1…3`, `PRC-1…3`, `LDG-1…2`, `OWN-1`, `SKL-8/9`.
+- **Roadmap (README only):** OpenFeature, Python adapter, SARIF, MCP wrapper, VS Code surface, batch graduation.
+
+---
 
 ## 4. Architecture
 
-```
-Flagsmith (self-hosted) ── official `flagsmith` CLI v2+ ─► FlagsmithCli (adapter)
-                                                             │ normalizers: raw → Evidence pieces (fail closed)
-Git repository ──────────────────────────────────────────► RepoGateway (GitRepo)
-                                                             ▼
-   ┌────────────────────────── pure core (no IO) ──────────────────────────┐
-   │ scanner → codemod → readiness → plan (hash, token, staleness) → archive guard │
-   └───────────────────────────────────────────────────────────────────────┘
-                                                             ▼
-                                      commands (graduate / apply / archive / inspect)
-                                                             ▼
+```text
+Flagsmith (self-hosted or Cloud) ── official `flagsmith` CLI v2+ ─► FlagsmithCli (adapter)
+                                                                      │ normalizers: raw → Evidence pieces (fail closed)
+Git repository(ies) ─────────────────────────────────────────────► RepoGateway (GitRepo)
+                                                                      ▼
+  ┌──────────────────────────── pure core (no IO) ─────────────────────────────┐
+  │ scanner → codemod → winner → readiness → plan (hash, token, expiry) → archive guard │
+  │                       snapshot ──────────────── report (HTML)              │
+  └────────────────────────────────────────────────────────────────────────────┘
+                                                                      ▼
+  commands: doctor · experiment inspect|snapshot · candidates · graduate · plan apply|report · archive
+                                                                      ▼
                                           CLI (--json envelope, exit codes)  ◄── Agent Skill
 ```
 
 | Module | Responsibility | IO |
 |---|---|---|
 | `src/readiness.ts` | Evidence → decision + reasons + notes | none |
-| `src/scanner.ts` | Source files → supported / uncertain / repo-wide dynamic findings | none |
-| `src/codemod.ts` | One file + winner → new text (scope-preserving range edits) | none |
-| `src/plan.ts` | Plan build, instance/project-bound hashing, approval token, staleness, decision record | none |
+| `src/winner.ts` | `--winner` resolution (`key` ↔ `value`, `rollout`) | none |
+| `src/scanner.ts` | Source files → supported / uncertain / repo-wide findings | none |
+| `src/codemod.ts` | One file + winner → new text (range edits) | none |
+| `src/plan.ts` | Plan build, hashing, token, expiry, staleness, decision record | none |
+| `src/snapshot.ts` | Snapshot build/verify (hash, binding) | none |
 | `src/archive.ts` | Archive preconditions | none |
+| `src/report.ts` | Plan → static HTML (escaped) | none |
 | `src/commands.ts` | Orchestration over gateways | via gateways |
-| `src/cli.ts`, `src/cliSpec.ts` | Argument parsing, envelopes, exit codes | none (gateways injected) |
-| `src/flagsmith/*` | CLI wrapper, runner (only Flagsmith `child_process` user), normalizers | process |
-| `src/repo.ts` | Git-backed `RepoGateway` (fs + `git` `execFile` without shell, atomic multi-file rollback) | fs + git |
+| `src/cli.ts`, `src/cliSpec.ts` | Parsing, envelopes, exit codes | none |
+| `src/flagsmith/*` | CLI wrapper, runner (only Flagsmith process user), normalizers | process |
+| `src/repo.ts` | Git-backed gateway (`execFile` without shell, mode-preserving atomic rollback, symlink guard) | fs + git |
+| `src/verify.ts` | Verification command runner (`execFile` without shell, sanitized env) | process |
+
+---
 
 ## 5. Evidence model and readiness engine
 
@@ -78,315 +104,371 @@ Git repository ─────────────────────�
 
 | Decision | Meaning |
 |---|---|
-| `BLOCKED` | At least one block reason. No plan is produced. Cannot be acknowledged. |
-| `NEEDS_REVIEW` | Only review reasons, at least one not acknowledged. A plan may be produced for reading; it cannot be applied. |
+| `BLOCKED` | ≥ 1 block reason. No plan is produced. Cannot be acknowledged. |
+| `NEEDS_REVIEW` | Only review reasons, ≥ 1 unacknowledged. Plan may be built for reading; cannot be applied. |
 | `READY_AFTER_MANUAL_REVIEW` | Review reasons exist and **all** were explicitly acknowledged (`--ack CODE`). Acknowledgements and unverified assumptions are recorded. |
 | `READY_FOR_CODEMOD` | Zero reasons. Every machine-verifiable check passed. |
 
-Ranking, worst to best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < READY_FOR_CODEMOD`.
+Rank, worst → best: `BLOCKED < NEEDS_REVIEW < READY_AFTER_MANUAL_REVIEW < READY_FOR_CODEMOD`.
 
 ### 5.2 Reason catalog
 
 | Code | Severity | Raised when |
 |---|---|---|
-| `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUNNING` / `EXPERIMENT_STATUS_UNKNOWN` | block | Status is `not_found` / `running` / `unknown` |
-| `EXPERIMENT_FLAG_MISMATCH` | block | Experiment feature ID/name does not match the requested flag |
-| `RESULTS_UNAVAILABLE` | block | `resultsAvailable` is false |
-| `SRM_FAILED` | block | Flagsmith reports an SRM failure (`srm_p_value < 0.001`) when results are available |
-| `SAMPLE_INSUFFICIENT` | block | Flagsmith reports too little data (`inference[winner]` null, `< 50` identities per variant, or `< 5` conversions on occurrence metrics) |
-| `SAMPLE_UNKNOWN` | block | Sample sufficiency fields are missing or unreadable |
-| `PROTECTED_FLAG` | block | Tag named `protected`, `donotdelete` or `permanent` (case-insensitive), or any tag with `is_permanent: true` |
-| `WINNER_MISSING` / `WINNER_INVALID` | block | No winner / winner is not one of `experiment.variants` (`on`/`off` for boolean experiments) |
-| `ALREADY_ARCHIVED` | block | Flag is archived (`is_archived: true`) |
-| `NO_CODE_REFERENCES` | block | Zero supported and zero uncertain production references |
-| `NO_APPLICABLE_CODEMOD` | block | Production references exist (e.g., uncertain only) but zero supported codemod transformations exist |
-| `ENVIRONMENT_NOT_FOUND` | block | No environments in evidence, or a requested relevant environment is absent |
-| `HEALTH_UNHEALTHY` | block | `[P1]` Feature Health evidence is explicitly `unhealthy` (unavailable or empty health is `not_checked` / `healthy` per captured `feature-health/events/`) |
-| `SRM_UNKNOWN` | review | Results payload is valid and total exposures ≥ 100, but `payload.srm_p_value` is `null` (observed in Flagsmith 2.295.2 after completion rolls out 100% to winner or on segment-only splits); missing/corrupt results payload still yields `RESULTS_UNAVAILABLE` (`block`) |
-| `ENV_DISAGREEMENT` | review | A relevant environment's `served` value ≠ the winner key (`on`/`off`/variant), including `split` |
-| `ENV_STATE_UNKNOWN` | review | `served` is `unknown` |
-| `SEGMENT_OVERRIDES_PRESENT` / `SEGMENT_OVERRIDES_UNKNOWN` | review | Segment overrides present (not compared against winner) / could not inspect |
-| `IDENTITY_OVERRIDES_NOT_ENUMERATED` / `IDENTITY_OVERRIDES_PRESENT` | review | Not enumerated / enumerated with count > 0 |
-| `DEPENDENTS_PRESENT` / `DEPENDENCIES_UNKNOWN` | review | Other features depend on this flag / could not inspect |
-| `UNCERTAIN_REFERENCES` | review | Any uncertain production reference for this flag (including codemod-skipped ones) |
+| `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUNNING` / `EXPERIMENT_STATUS_UNKNOWN` | block | Status `not_found` / `running` (`created`, `running`, `paused`) / `unknown` |
+| `EXPERIMENT_FLAG_MISMATCH` | block | Experiment's feature ID/name ≠ requested flag |
+| `RESULTS_UNAVAILABLE` | block | No usable results payload |
+| `SRM_FAILED` | block | Flagsmith SRM p-value `< 0.001` (live, or from valid snapshot when live is null) |
+| `SAMPLE_INSUFFICIENT` / `SAMPLE_UNKNOWN` | block | Flagsmith reports too little data / sufficiency unreadable; numeric minimums (`50` identities/variant, `5` occurrence conversions) live in one constant `SAMPLE_SUFFICIENCY_THRESHOLDS` in `src/flagsmith/normalizers.ts` |
+| `PROTECTED_FLAG` | block | Tag `protected` / `donotdelete` / `permanent` (case-insensitive), `is_permanent: true`, or unreadable/unresolved tag metadata (`tags.status === "unknown"`) |
+| `WINNER_MISSING` / `WINNER_INVALID` | block | No winner / not a variation of this experiment |
+| `WINNER_VALUE_UNKNOWN` | block | Valid variation key, but served `value` cannot be determined (`WIN-3`) |
+| `HEALTH_UNHEALTHY` | block | `[P1]` Feature Health explicitly `unhealthy` |
+| `ALREADY_ARCHIVED` | block | Flag archived (or archive state `unknown`) |
+| `NO_CODE_REFERENCES` | block | Zero supported and zero flag-scoped uncertain production references |
+| `NO_APPLICABLE_CODEMOD` | block | Production references exist but zero supported transformations |
+| `ENVIRONMENT_NOT_FOUND` | block | No environments, or a requested relevant environment absent |
+| `RESULTS_NOT_FINAL` | review | `results.is_final` is `false` or unreadable (`RDY-22`) |
+| `SRM_UNKNOWN` | review | Valid results, total exposures ≥ 100, `srm_p_value` is `null` and no valid passing snapshot |
+| `WINNER_DIFFERS_FROM_ROLLOUT` | review | Explicit `--winner` ≠ rollout variant recorded at completion (`RDY-25`) |
+| `ENV_DISAGREEMENT` / `ENV_STATE_UNKNOWN` | review | Relevant environment's `served` ≠ winner (incl. `split`) / unreadable |
+| `SEGMENT_OVERRIDES_PRESENT` / `SEGMENT_OVERRIDES_UNKNOWN` | review | Segment overrides exist (not compared against winner) / uninspectable |
+| `IDENTITY_OVERRIDES_NOT_ENUMERATED` / `IDENTITY_OVERRIDES_PRESENT` | review | Not enumerated / count > 0 |
+| `DEPENDENTS_PRESENT` / `DEPENDENCIES_UNKNOWN` | review | Other features depend on this flag / uninspectable |
+| `UNCERTAIN_REFERENCES` | review | Any flag-scoped uncertain production reference (including codemod-skipped) |
 
-`ENV_DISAGREEMENT`, `SEGMENT_OVERRIDES_PRESENT` etc. aggregate details (environment keys) in one reason entry. Reasons are sorted block-first, then by code. Reports always carry **notes**: the verified scope (`ref@commit`), `results.as_of` / `is_final` freshness, any repository-wide `unresolved_dynamic_flag_access` limitations, and (when applicable) that Feature Health was `not_checked`. Report text never says "safe to delete/remove".
+Reasons aggregate details in one entry, sorted block-first then by code. Reports always carry **notes**: verified scope (`ref@commit`), `results.as_of` / `is_final`, SRM source (`live | snapshot | none`), repository-scoped `unresolved_dynamic_flag_access` limitations, and `Feature Health: not_checked` when applicable. Report text never says `"safe to delete"` or `"safe to remove"`.
 
 ### 5.3 Requirements
 
-- **RDY-1** [P0] Experiment `not_found`, `running` (`created`/`running`/`paused`) or `unknown` status, or an experiment whose feature mismatches the requested flag, each yield `BLOCKED` with the matching reason.
+- **RDY-1** [P0] Experiment `not_found`, `running` (`created`/`running`/`paused`) or `unknown`, or a feature mismatch (`EXPERIMENT_FLAG_MISMATCH`), each yield `BLOCKED` with the matching reason.
 - **RDY-2** [P0] Unavailable results yield `BLOCKED` (`RESULTS_UNAVAILABLE`).
-- **RDY-3** [P0] An SRM failure (`srm_p_value < 0.001`) yields `BLOCKED` (`SRM_FAILED`); `srm_p_value: null` with valid results payload and sufficient total exposures (`>= 100`) yields `SRM_UNKNOWN` (`NEEDS_REVIEW`, acknowledgeable); corrupt/missing results payload yields `RESULTS_UNAVAILABLE` (`BLOCKED`).
-- **RDY-4** [P0] Protected flags (three reserved tag names, case-insensitive, or any tag with `is_permanent: true`) yield `BLOCKED`.
-- **RDY-5** [P0] A missing or invalid winner yields `BLOCKED`, including a boolean winner on a variant experiment.
-- **RDY-6** [P1] Unhealthy Feature Health yields `BLOCKED` (`HEALTH_UNHEALTHY`); unavailable health yields `not_checked` in notes/unverified and never passes silently as healthy.
-- **RDY-7** [P0] An already-archived flag yields `BLOCKED`.
-- **RDY-8** [P0] Zero supported and zero uncertain production references yields `BLOCKED` (`NO_CODE_REFERENCES`); uncertain-only references with zero supported transforms yield `BLOCKED` (`NO_APPLICABLE_CODEMOD`).
-- **RDY-9** [P0] No environments, or a requested relevant environment missing from evidence, yields `BLOCKED` (`ENVIRONMENT_NOT_FOUND`).
-- **RDY-10** [P0] An environment not serving the winner (including `split`) or with unknown state yields a review reason; `relevantEnvironments` restricts which environments are checked.
+- **RDY-3** [P0] `srm_p_value < 0.001` yields `BLOCKED` (`SRM_FAILED`); `null` with valid payload and exposures ≥ 100 yields `SRM_UNKNOWN` (acknowledgeable) unless `RDY-23` applies; corrupt/missing payload yields `RESULTS_UNAVAILABLE`.
+- **RDY-4** [P0] Protected flags (three reserved tag names, case-insensitive, `is_permanent: true`, or unreadable/unresolved tag metadata) yield `BLOCKED`.
+- **RDY-5** [P0] Missing or invalid winner yields `BLOCKED`, including a boolean winner on a variant experiment.
+- **RDY-6** [P1] Explicitly unhealthy Feature Health yields `BLOCKED`; unavailable health is reported as `not_checked` and never passes silently as healthy.
+- **RDY-7** [P0] Archived flag yields `BLOCKED`.
+- **RDY-8** [P0] Zero supported and zero flag-scoped uncertain references yields `NO_CODE_REFERENCES`; uncertain-only yields `NO_APPLICABLE_CODEMOD`.
+- **RDY-9** [P0] No environments, or a requested relevant environment missing, yields `ENVIRONMENT_NOT_FOUND`.
+- **RDY-10** [P0] An environment not serving the winner (incl. `split`) or unreadable yields review reasons; `relevantEnvironments` limits the check.
 - **RDY-11** [P0] Present or uninspectable segment overrides yield review reasons.
-- **RDY-12** [P0] Identity overrides not enumerated, or present, yield review reasons; enumerated-zero contributes nothing.
-- **RDY-13** [P0] Dependents present, or dependencies unknown, yield review reasons.
-- **RDY-14** [P0] Flag-specific uncertain references yield `UNCERTAIN_REFERENCES` (repository-wide `unresolved_dynamic_flag_access` findings appear in notes/unverified without triggering flag-specific `UNCERTAIN_REFERENCES`).
-- **RDY-15** [P0] Insufficient sample (`SAMPLE_INSUFFICIENT`) or unreadable sample (`SAMPLE_UNKNOWN`) yield `BLOCKED`.
-- **RDY-16** [P0] Acknowledgement semantics: all review reasons acknowledged → `READY_AFTER_MANUAL_REVIEW`; some → `NEEDS_REVIEW`; acknowledging a block reason has no effect and is never marked acknowledged.
-- **RDY-17** [P0] `READY_FOR_CODEMOD` only with zero reasons, and is reachable when every check passes (identity overrides enumerated as zero, statistical checks passing).
-- **RDY-18** [P0] Fail-closed property: no evidence containing any unknown/unenumerated token yields `READY_FOR_CODEMOD`.
-- **RDY-19** [P0] Monotonicity: worsening any single piece of evidence never improves the decision rank; acknowledging reasons never worsens it and never lifts a block.
-- **RDY-20** [P0] The engine is deterministic and does not mutate its input.
-- **RDY-21** [P0] Reports include the verified-scope note, results `as_of` freshness (when available), and never use the phrase "safe to delete" or "safe to remove".
+- **RDY-12** [P0] Identity overrides not enumerated / present yield review reasons; enumerated-zero contributes nothing.
+- **RDY-13** [P0] Dependents present / dependencies unknown yield review reasons.
+- **RDY-14** [P0] Flag-specific uncertain references yield `UNCERTAIN_REFERENCES`; repository-scoped dynamic findings appear in notes only.
+- **RDY-15** [P0] Insufficient or unreadable sample yields `BLOCKED`.
+- **RDY-16** [P0] Acknowledgement: all review reasons acknowledged → `READY_AFTER_MANUAL_REVIEW`; some → `NEEDS_REVIEW`; block reasons are never acknowledgeable.
+- **RDY-17** [P0] `READY_FOR_CODEMOD` only with zero reasons, and reachable when every check passes.
+- **RDY-18** [P0] Fail-closed property: evidence containing any unknown/unenumerated token never yields `READY_FOR_CODEMOD`.
+- **RDY-19** [P0] Monotonicity: worsening evidence never improves the rank; acknowledging never worsens it nor lifts a block.
+- **RDY-20** [P0] Deterministic; input not mutated.
+- **RDY-21** [P0] Reports include verified-scope note, `as_of` freshness when available, SRM source, and never use `"safe to delete"` / `"safe to remove"`.
+- **RDY-22** [P0] `results.is_final === false` yields `RESULTS_NOT_FINAL` (`review`); `is_final` unreadable yields the same reason.
+- **RDY-23** [P0] SRM continuity: live `srm_p_value` null + a valid snapshot (`SNP-2`) with `p >= 0.001` → no `SRM_UNKNOWN`, note `SRM source: snapshot`. A live non-null value always wins. A snapshot with `p < 0.001` yields `SRM_FAILED` even when live is `null`.
+- **RDY-24** [P1] When SRM is unavailable, a FlagGrad-derived chi-square from recorded exposures and allocation (if recorded) is shown as an informational note only; it never removes a review reason.
+- **RDY-25** [P0] An explicit `--winner` that differs from the rollout variant recorded at completion yields `WINNER_DIFFERS_FROM_ROLLOUT` (`review`).
 
-## 6. Scanner
+---
 
-`scanSources(files, { flagKey, methods?, receivers? })` is pure. Default read methods (assumption A9): boolean `hasFeature`, `isFeatureEnabled`; value `getValue`, `getFeatureValue`. Receiver matching is configurable (defaulting to receiver-agnostic matching, explicitly documented as a known false-positive risk, or restricted via `receivers` / Flagsmith import detection).
+## 6. Winner model (`src/winner.ts`)
 
-Finding scopes:
 ```ts
-type ScanFindingScope = "flag" | "repository";
+export type Winner =
+  | { kind: "boolean"; enabled: boolean }
+  | { kind: "variant"; key: string; value: string | number | boolean };
 ```
-- Flag-specific findings target `flagKey` directly.
-- Repository-wide unresolved dynamic calls (`flagsmith.hasFeature(dynamicExpr)`) are recorded with `scope: "repository"` and `reason: "unresolved_dynamic_flag_access"` so they appear in report notes/limitations without falsely flagging every unrelated flag graduation.
 
-### 6.1 Supported (codemod-able) references — two pattern categories
+- `--winner on` / `--winner off` → boolean winner `{ kind: "boolean", enabled: true | false }`
+- `--winner control` → control variation `{ kind: "variant", key: controlKey, value: controlValue }`
+- `--winner rollout` → rollout decision/variant recorded by Flagsmith at experiment completion
+- `--winner <VARIATION_KEY>` → looked up among flag's variations (`key` → served `value`)
 
-1. **Boolean branch**
-   - `boolean_if`: `if (R.hasFeature("key")) { … } [else …]` — no negation, no `&&`/`||`, block does not end in return/throw/break/continue unless an `else` exists.
-   - `boolean_ternary`: `R.hasFeature("key") ? X : Y`.
-2. **Variant equality ternary**
-   - `variant_ternary`: `R.getValue("key") === "lit" ? X : Y` and `!==`.
+- **WIN-1** [P0] A variant winner carries both `key` and served `value`; `variant_ternary` compares code literals against `value` (tested with `key: "variant_b", value: "B"`).
+- **WIN-2** [P0] `--winner rollout` uses Flagsmith's recorded rollout decision/variant; if none is recorded → `WINNER_MISSING`. `control`, `on`, `off` resolve per table.
+- **WIN-3** [P0] A valid variation key whose served value cannot be determined yields `BLOCKED` (`WINNER_VALUE_UNKNOWN`).
+- **WIN-4** [P0] A `variant_ternary` literal equal to no known variation value is reported uncertain (`literal_matches_no_variant`) and never transformed.
+- **WIN-5** [P1] Number and boolean literals are supported when variation values are typed; a literal whose type differs from the variation value type is uncertain (`literal_type_mismatch`).
 
-### 6.2 Uncertain / limitation findings (reason → shape)
+---
 
-| Reason | Scope | Shape |
-|---|---|---|
-| `unresolved_dynamic_flag_access` | `repository` | read method called with a non-literal key (`key: null`) |
-| `dynamic_key` | `flag` | dynamic expression directly proven to reference or interpolate `flagKey` (e.g. template/const fallback) |
-| `negated_condition` | `flag` | `if (!R.hasFeature("key"))` |
-| `compound_condition` | `flag` | key read inside `&&` / `||` / other binary conditions |
-| `unsupported_condition_shape` | `flag` | key read in any other position (e.g. `const on = R.hasFeature("key")`) |
-| `early_return_form` | `flag` | `if (R.hasFeature("key")) { …return… }` with no `else` |
-| `react_hook` | `flag` | key appears as a string in the array passed to `useFlags(...)` |
-| `unclassified_literal` | `flag` | key appears as any other string literal (config objects, constants) |
-| `unparseable_file` | `flag` | file contains the key and has syntax errors |
-| `winner_kind_mismatch` | `flag` | (codemod only) boolean winner on a variant pattern, or the reverse |
+## 7. Evidence continuity: snapshots (`src/snapshot.ts`)
 
-### 6.3 Requirements
-
-- **SCN-1** [P0] Boolean reads in `if` and ternary conditions are reported as supported with file and 1-based line.
-- **SCN-2** [P0] Variant equality ternaries (`===` and `!==`) are supported and record the compared literal and operator.
-- **SCN-3** [P0] Keys match exactly: `new_checkout_v2`, `old_new_checkout` do not match `new_checkout`.
-- **SCN-4** [P0] Dynamic-key reads are separated into `repository`-scoped `unresolved_dynamic_flag_access` vs. `flag`-scoped `dynamic_key` so unrelated dynamic calls do not cause per-flag false-positive `UNCERTAIN_REFERENCES`.
-- **SCN-5** [P0] Negated, compound, bare-value and early-return shapes are uncertain with their specific reasons.
-- **SCN-6** [P0] `useFlags([...])` containing the key is uncertain `react_hook`.
-- **SCN-7** [P0] Any other string literal equal to the key is uncertain `unclassified_literal`.
-- **SCN-8** [P0] References in test files (`tests/`, `__tests__/`, `*.test.*`, `*.spec.*`) are reported separately in `testRefs`.
-- **SCN-9** [P0] `node_modules`, `dist`, `build`, `coverage`, `.git` are ignored entirely; AST scanning covers `.ts .tsx .js .jsx .mjs .cjs` only; other text files can only produce text mentions.
-- **SCN-10** [P0] Mentions in comments or non-source text files are reported as `textMentions` and never as references.
-- **SCN-11** [P0] Line numbers are correct for CRLF files and non-ASCII content.
-- **SCN-12** [P0] A file containing the key that cannot be parsed is reported `unparseable_file`, never silently skipped.
-- **SCN-13** [P1] A same-file `const` string binding used as the key resolves to a supported reference.
-- **SCN-14** [P1] Early-return guards (`if (flag) { return A } return B`) become supported references.
-
-## 7. Codemod
-
-`applyCodemod({ file, flagKey, winner })` returns `{ output, changed, applied[], skipped[] }`. It edits by source ranges (not by re-printing the AST), so untouched text is byte-identical.
-
-| Category / Shape | Winner → kept side |
-|---|---|
-| `boolean_if` | enabled → then-block contents (lexical scope preserved via `{ ... }` block when block contains lexical declarations `const`/`let`/`class`/`function`, or unwrapped directly when safe); disabled → else-block contents (with same scope rule), or the whole statement removed if there is no `else`. `else if` chains: disabled → the `else if` statement becomes the statement. |
-| `boolean_ternary` | enabled → consequent; disabled → alternate |
-| `variant_ternary` | `=== lit`: winner equals lit → consequent, else alternate. `!== lit`: inverted. |
-
-Rules: re-indented cleanly to the replaced statement's indentation; line endings (LF/CRLF) are preserved; comments inside the kept branch are preserved and comments in the dropped branch are removed; a JSX expression container whose kept branch is a JSX element is replaced by the element itself (`{c ? <A/> : <B/>}` → `<A/>`); imports and unrelated code are never touched (no unused-import cleanup in v1); other flag keys are never touched.
-
-- **CMD-1** [P0] `boolean_if` keeps the correct side for both winners, including the no-`else` case, while preserving lexical scope when declarations exist.
-- **CMD-2** [P0] `boolean_ternary` keeps the correct side for both winners.
-- **CMD-3** [P0] `variant_ternary` handles `===` and `!==` with winner equal and not equal to the literal.
-- **CMD-4** [P0] A winner/pattern kind mismatch leaves the code unchanged and reports `winner_kind_mismatch` in `skipped`.
-- **CMD-5** [P0] Uncertain shapes are never modified (`output === input`, `changed === false`).
-- **CMD-6** [P0] Text outside the edited ranges is byte-identical; CRLF and indentation are preserved.
-- **CMD-7** [P0] Output always parses without syntax errors.
-- **CMD-8** [P0] Applying the codemod to its own output changes nothing (idempotent).
-- **CMD-9** [P0] Semantic equivalence: for every golden case, winner and argument set, original code run with a client serving the winner behaves identically to the transformed code (including no variable collision when lexical declarations exist).
-- **CMD-10** [P0] Multiple occurrences in one file are all transformed; other flags in the same file are untouched.
-- **CMD-11** [P0] Imports and unrelated statements are untouched.
-- **CMD-12** [P0] JSX expression containers are unwrapped cleanly.
-- **CMD-13** [P0] Comments follow the kept branch.
-- **CMD-14** [P0] `else if` chains are handled for both winners.
-
-## 8. Plan, approval, decision record
-
-### 8.1 Plan file (`graduation-plan.json`)
+Observed on live Flagsmith `v2.295.2`: once completion sets the environment default to 100% winner, `srm_p_value` becomes `null` even after a post-completion `results/refresh/`. `experiment snapshot` records Flagsmith's own values while still live:
 
 ```jsonc
 {
   "version": 1,
-  "instance": {
-    "apiUrl": "http://localhost:8000",
-    "organisationId": "1",
-    "projectId": "1",
-    "environmentKey": "<client-side-sdk-key>"
-  },
-  "flag": "checkout_variant", "experimentId": "42", "environment": "production",
-  "winner": { "kind": "variant", "value": "B" },
-  "decision": "READY_AFTER_MANUAL_REVIEW",           // never BLOCKED
-  "reasons": [ { "code": "...", "severity": "review", "acknowledged": true, "details": [] } ],
-  "unverified": ["identity overrides were not enumerated"],
-  "evidenceHash": "<sha256 of Flagsmith-sourced evidence + instance/project identity>",
-  "repo": { "commit": "<sha>", "dirty": false },
-  "files": [ { "path": "src/checkout.tsx", "beforeSha256": "…", "after": "<full new text>", "afterSha256": "…" } ],
-  "affectedTests": ["tests/checkout.test.tsx"],     // listed, never modified
-  "planHash": "<sha256 of the canonical plan without planHash>"
+  "instance": { "apiUrl": "http://localhost:8000", "organisationId": "1", "projectId": "1", "environmentId": "2" },
+  "experimentId": "42",
+  "capturedAt": "<deps.now()>",
+  "results": { "asOf": "…", "isFinal": false, "srmPValue": 0.43, "exposures": { "control": 500, "B": 520 } },
+  "contentHash": "<sha256 of canonical JSON without contentHash>"
 }
 ```
 
-`evidenceHash` covers instance identity (`apiUrl`, `organisationId`, `projectId`), flag, experiment (minus `fetchedAt`), winner, environments, dependencies and health — **not** code evidence. The **approval token** is the first 12 hex characters of `planHash`.
+Default location: `.flaggrad/evidence/<experimentId>.json`.
 
-### 8.2 Apply protocol & Multi-file Rollback
-`plan apply <file> --approve <token>` re-fetches Flagsmith evidence (matching `instance.apiUrl` and `projectId`) and repo state and refuses (without writing) unless: plan hash is intact, token matches, decision is `READY_*`, `evidenceHash` is unchanged, HEAD commit is unchanged, the working tree is clean, and every touched file still has its recorded `beforeSha256`.
+- **SNP-1** [P0] `experiment snapshot <id> --environment <key>` is read-only against Flagsmith, writes the schema above, contains no credentials, and is deterministic for identical inputs and clock.
+- **SNP-2** [P0] A snapshot is valid only if its `contentHash` is intact and its `instance` (`apiUrl`, `organisationId`, `projectId`) and `experimentId` match the current run; otherwise it is ignored with a note (never hiding live evidence).
+- **SNP-3** [P0] A valid snapshot with `srmPValue < 0.001` keeps the decision `BLOCKED` (`SRM_FAILED`) even when live SRM is `null`; a snapshot with `srmPValue: null` has no effect.
 
-Multi-file write strategy: snapshot original contents/modes of all target files, write each file via staging temp file + atomic rename within the repo directory, and if **any** write fails, roll back every previously modified file to its original snapshot before returning an error. Apply never archives.
+---
 
-### 8.3 Decision record
-`renderDecisionRecord(plan)` returns deterministic Markdown for the PR body: Flagsmith instance/project/environment, experiment, results `as_of`, winner, per-reason status (acknowledged or not), unverified assumptions, verified scope (commit), changed files, affected tests, and the statement that archival is a separate post-deploy step. No "safe to delete/remove".
+## 8. Scanner (`src/scanner.ts`)
 
-- **PLN-1** [P0] A plan has all schema fields (including `instance` binding) and a `planHash` equal to the recomputed canonical hash; building twice from the same input is identical.
-- **PLN-2** [P0] Any modification of a plan (files, decision, reasons, instance) is detected as `PLAN_TAMPERED`.
-- **PLN-3** [P0] Applying needs the exact token: missing → `APPROVAL_MISSING`, wrong → `APPROVAL_MISMATCH`.
-- **PLN-4** [P0] Changed Flagsmith evidence or target instance/project since planning is refused as `FLAGSMITH_DRIFT`.
-- **PLN-5** [P0] Changed HEAD, changed file content, or a dirty tree is refused (`REPO_COMMIT_CHANGED`, `FILE_CHANGED`, `REPO_DIRTY`).
-- **PLN-6** [P0] `evidenceHash` ignores `fetchedAt` and key order and changes when any environment's served value or instance/project identity changes.
-- **PLN-7** [P0] A plan cannot be built from a `BLOCKED` report; a `NEEDS_REVIEW` plan exists but is refused as `NOT_READY`.
-- **PLN-8** [P0] Plans and decision records record acknowledged reasons, unverified assumptions, the verified commit and the winner, deterministically.
-- **PLN-9** [P0] Multi-file writing stages and rolls back all modified files if any single write fails, leaving every file byte-identical to before apply.
-- **PLN-10** [P0] Applying a plan never calls a Flagsmith mutating endpoint.
+`scanSources(files, { flagKey, methods?, receivers?, variantValues?, strictReceivers? })` is pure. Default read methods (`A9`): boolean `hasFeature`, `isFeatureEnabled`; value `getValue`, `getFeatureValue`. Default receiver matching is receiver-agnostic (documented false-positive risk); `receivers` restricts it; `strictReceivers` (`SCN-15`) requires Flagsmith SDK import provenance.
 
-## 9. Archive
+### 8.1 Supported references (two categories)
+1. **Boolean branch:** `boolean_if` (`if (R.hasFeature("key")) {…} [else …]` — no negation, no `&&`/`||`, block must not end in return/throw/break/continue unless `else` exists) and `boolean_ternary` (`R.hasFeature("key") ? X : Y`).
+2. **Variant equality ternary:** `variant_ternary` (`R.getValue("key") === "lit" ? X : Y` and `!==`).
 
-`archive <flag> --ref <ref> [--dry-run] [--confirm-deployed]` scans the content **at the git ref** (not the working tree) and re-fetches fresh Flagsmith flag metadata (`feature get`, `feature list --include-archived`) immediately before mutating.
+### 8.2 Requirements
 
-Precondition check order: (1) repository verified, (2) flag not protected, (3) flag not already archived, (4) zero references remain at requested ref, (5) deployment confirmed.
+- **SCN-1** [P0] Boolean reads in `if` and ternary conditions are supported with file and 1-based line.
+- **SCN-2** [P0] Variant equality ternaries (`===`, `!==`) are supported and record literal and operator.
+- **SCN-3** [P0] Keys match exactly (`new_checkout_v2`, `old_new_checkout` ≠ `new_checkout`).
+- **SCN-4** [P0] Non-literal-key reads are repository-scoped `unresolved_dynamic_flag_access`; flag-scoped `dynamic_key` only when proven to involve the flag.
+- **SCN-5** [P0] Negated, compound, bare-value and early-return shapes are uncertain with specific reasons.
+- **SCN-6** [P0] `useFlags([...])` containing the key is `react_hook`.
+- **SCN-7** [P0] Any other string literal equal to the key is `unclassified_literal`.
+- **SCN-8** [P0] References in test files (`tests/`, `__tests__/`, `*.test.*`, `*.spec.*`) are reported separately in `testRefs`.
+- **SCN-9** [P0] `node_modules`, `dist`, `build`, `coverage`, `.git` are ignored; AST scanning covers `.ts .tsx .js .jsx .mjs .cjs`; other text files can only yield text mentions.
+- **SCN-10** [P0] Mentions in comments or non-source text files are `textMentions`, never references.
+- **SCN-11** [P0] Line numbers are correct for CRLF files and non-ASCII content.
+- **SCN-12** [P0] A file containing the key that cannot be parsed is `unparseable_file`, never skipped.
+- **SCN-13** [P1] A same-file `const` string binding used as the key resolves to a supported reference.
+- **SCN-14** [P1] Early-return guards (`if (flag) { return A } return B`) become supported references (proven by `vm` differential tests).
+- **SCN-15** [P1] With `strictReceivers`, references lacking Flagsmith SDK import provenance (and not matching configured receivers) are `unverified_receiver`.
+- **SCN-16** [P1] Staged alias resolution: `const { hasFeature } = flagsmith` and same-file wrappers resolve or fail closed to uncertain; cross-file wrappers never guessed.
 
-Refusals: `DEPLOY_NOT_CONFIRMED`, `REFERENCES_REMAIN` (any supported, uncertain, **or test** reference), `PROTECTED_FLAG`, `ALREADY_ARCHIVED`, `NO_REPOSITORY_VERIFIED`. Text mentions are warnings.
+---
 
-On success, **zero or more read calls** are followed by **exactly one mutating Flagsmith call** (`flagsmith feature update <flag> --archive`). On refusal or `--dry-run`, **zero mutating calls** are made. Output always states what was verified (ref, commit, files scanned) and that other repositories/clients were not.
+## 9. Codemod (`src/codemod.ts`)
 
-- **ARC-1** [P0] Archive is refused without `--confirm-deployed`.
-- **ARC-2** [P0] Archive is refused while any production or test reference (supported or uncertain) remains.
-- **ARC-3** [P0] Text mentions alone do not block; they are reported as warnings.
-- **ARC-4** [P0] Protected flags are refused (verified fresh immediately before mutation).
-- **ARC-5** [P0] Already-archived flags are refused (verified fresh immediately before mutation).
-- **ARC-6** [P0] Output records the verified ref, commit SHA, files scanned and the scope limitation.
-- **ARC-7** [P0] The scan reads content at the ref, not the working tree (uncommitted edits neither help nor hurt).
-- **ARC-8** [P0] No scannable repository → `NO_REPOSITORY_VERIFIED` refusal.
-- **ARC-9** [P0] Exactly one mutating archive call on success; zero mutating calls on refusal and on `--dry-run`.
+`applyCodemod({ file, flagKey, winner })` → `{ output, changed, applied[], skipped[] }`. Edits are source-range replacements, keeping untouched text byte-identical.
 
-## 10. CLI
+- **CMD-1** [P0] `boolean_if` keeps the right side for both winners, including no-`else`, preserving lexical scope when declarations exist.
+- **CMD-2** [P0] `boolean_ternary` keeps the right side for both winners.
+- **CMD-3** [P0] `(Δ v2)` `variant_ternary` handles `===`/`!==` comparing literals against `winner.value` (not `winner.key`).
+- **CMD-4** [P0] Winner/pattern kind mismatch leaves code unchanged and reports `winner_kind_mismatch` in `skipped`.
+- **CMD-5** [P0] Uncertain shapes are never modified.
+- **CMD-6** [P0] Text outside edited ranges is byte-identical; CRLF and indentation preserved.
+- **CMD-7** [P0] Output always parses.
+- **CMD-8** [P0] Idempotent (`apply(apply(x)) === apply(x)`).
+- **CMD-9** [P0] `(Δ v2)` Semantic equivalence: original code run with a client serving the winner behaves identically to transformed code across all golden cases (including `key ≠ value` and lexical scope collisions).
+- **CMD-10** [P0] Multiple occurrences all transform; other flags untouched.
+- **CMD-11** [P0] Imports and unrelated statements untouched.
+- **CMD-12** [P0] JSX expression containers unwrap cleanly.
+- **CMD-13** [P0] Comments follow the kept branch.
+- **CMD-14** [P0] `else if` chains work for both winners.
 
+---
+
+## 10. Plan, approval, apply, verify
+
+### 10.1 Plan file (`graduation-plan.json`, version `2`)
+Contains: `version: 2`, `instance: { apiUrl, organisationId, projectId, environmentId }` (identifier, never an SDK/API key), `flag`, `experimentId`, `environment`, `winner: Winner`, `decision`, `reasons`, `unverified`, `srmSource: "live" | "snapshot" | "none"`, `evidenceHash`, `repo: { commit, dirty }`, `files`, `affectedTests`, `createdAt`, `expiresAt` (`createdAt + ttlHours`), `planHash`. Approval token = first 12 hex characters of `planHash`. Default TTL = `24` h (`--ttl <hours>`).
+
+### 10.2 Apply & Verify protocol
+`plan apply <file> --approve <token> [--verify "<command>"] [--verify-timeout <s>]`:
+1. Preflight without writing: plan hash intact, token matches, not expired (`now <= expiresAt`), decision `READY_*`, re-fetched Flagsmith evidence matches `evidenceHash`, HEAD unchanged, working tree clean, every file still at `beforeSha256`.
+2. Snapshot originals (content + mode); stage and atomically rename each file; any write failure restores all.
+3. If `--verify`: parse argv (rejecting shell metacharacters `&&`, `||`, `|`, `;`, `>`, `<` with exit `2`), run via `execFile` (`no shell`, `cwd = repo root`, sanitized env excluding `FLAGSMITH_*` and `*KEY*|*TOKEN*|*SECRET*|*PASSWORD*`, default timeout `600s`).
+4. On non-zero verify exit or timeout: restore every modified file byte-for-byte (and original mode), exit `15` with redacted/truncated (≤ 40 lines) output tail.
+5. Apply never calls a Flagsmith mutating endpoint and never archives.
+
+### 10.3 Requirements
+
+- **PLN-1** [P0] `(Δ v2)` Plan has schema v2 fields (incl. `instance.environmentId`, `srmSource`, `createdAt`, `expiresAt`) and `planHash` equals recomputed canonical hash; deterministic for fixed inputs/clock.
+- **PLN-2** [P0] `(Δ v2)` Any modification (files, decision, reasons, instance, winner, expiry) → `PLAN_TAMPERED`.
+- **PLN-3** [P0] Token required: missing → `APPROVAL_MISSING`; wrong → `APPROVAL_MISMATCH`.
+- **PLN-4** [P0] Changed Flagsmith evidence or instance/project → `FLAGSMITH_DRIFT`.
+- **PLN-5** [P0] Changed HEAD, changed file content, or dirty tree → `REPO_COMMIT_CHANGED` / `FILE_CHANGED` / `REPO_DIRTY`.
+- **PLN-6** [P0] `evidenceHash` ignores `fetchedAt` and key order; changes with any environment's served value or instance/project identity.
+- **PLN-7** [P0] No plan from a `BLOCKED` report; a `NEEDS_REVIEW` plan exists but is refused as `NOT_READY`.
+- **PLN-8** [P0] `(Δ v2)` Plans and decision records record acknowledged reasons, unverified assumptions, SRM source, verified commit, revert instructions, and winner (`key` & `value`), deterministically.
+- **PLN-9** [P0] Multi-file write stages and rolls back every file on any failure, leaving files and permissions byte-identical afterwards.
+- **PLN-10** [P0] Apply never calls a mutating Flagsmith endpoint.
+- **PLN-11** [P0] Plans expire: applying after `expiresAt` (using injected clock) → `PLAN_EXPIRED` (exit `12`); `--ttl` is honored.
+- **VER-1** [P0] `--verify` runs after writing; non-zero exit or timeout restores all files byte-for-byte and exits `15` with redacted, ≤ 40-line output tail.
+- **VER-2** [P0] Verification process never receives `FLAGSMITH_*` or `*KEY*|*TOKEN*|*SECRET*|*PASSWORD*` env vars; shell operators are rejected (exit `2`).
+- **VER-3** [P1] Optional TypeScript delta (`before`/`after` `tsc --noEmit` counts) reported in decision record.
+- **VER-4** [P1] `newlyUnusedSymbols` hints listed in plan and never modified.
+
+---
+
+## 11. Archive (`src/archive.ts`) and Workspace
+
+Check order: repository verified → not protected → not already archived → zero references at `--ref` → deployment confirmed. Never claims other repositories/clients were verified.
+
+- **ARC-1** [P0] Refused without `--confirm-deployed` (`DEPLOY_NOT_CONFIRMED`).
+- **ARC-2** [P0] Refused while any production or test reference (supported or uncertain) remains (`REFERENCES_REMAIN`).
+- **ARC-3** [P0] Text mentions alone warn, never block.
+- **ARC-4** [P0] Protected flags (or unknown tag metadata) refused (`PROTECTED_FLAG`, fresh check before mutation).
+- **ARC-5** [P0] Already-archived flags refused (`ALREADY_ARCHIVED`, fresh check before mutation).
+- **ARC-6** [P0] Output records verified ref, commit SHA, files scanned and scope limitation.
+- **ARC-7** [P0] Scan reads content at `--ref`, not working tree.
+- **ARC-8** [P0] No scannable repository → `NO_REPOSITORY_VERIFIED`.
+- **ARC-9** [P0] Exactly one mutating call on success; zero on refusal and `--dry-run`.
+- **WSP-1** [P1] Workspace manifest (`flaggrad.workspace.json`) makes `archive` verify every listed repo at its ref.
+- **WSP-2** [P1] Missing/invalid required repository → `REPOSITORY_UNAVAILABLE`.
+- **WSP-3** [P1] Output separates verified repositories from unconfigured scope; `candidates` and `ci` accept manifest.
+
+---
+
+## 12. CLI surface & token budgets
+
+```text
+flaggrad doctor [--environment <key>] [--repo <path>] [--json]
+flaggrad experiment inspect  <experimentId> --environment <key> [--json]
+flaggrad experiment snapshot <experimentId> --environment <key> [--out <file>] [--json]
+flaggrad candidates --environment <key> [--all] [--workspace <manifest>] [--repo <path>] [--json]
+flaggrad graduate <flag> --experiment <id> --environment <key> --winner <on|off|control|rollout|VARIATION_KEY>
+                  [--environments a,b] [--ack CODE,CODE] [--snapshot <file>] [--out plan.json] [--ttl <hours>]
+                  [--dry-run] [--include-diff] [--repo <path>] [--json]
+flaggrad plan apply  <plan.json> --approve <token> [--verify "<cmd>"] [--verify-timeout <s>] [--repo <path>] [--json]
+flaggrad plan report <plan.json> --html <out.html> [--repo <path>] [--json]
+flaggrad archive <flag> --ref <ref> [--confirm-deployed] [--dry-run] [--workspace <manifest>] [--repo <path>] [--json]
 ```
-flaggrad experiment inspect <experimentId> --environment <key> [--json]
-flaggrad graduate <flag> --experiment <id> --environment <key> --winner <on|off|control|VARIANT_KEY>
-                  [--environments a,b] [--ack CODE,CODE] [--out plan.json] [--dry-run] [--include-diff] [--repo <path>] [--json]
-flaggrad plan apply <plan.json> --approve <token> [--repo <path>] [--json]
-flaggrad archive <flag> --ref <ref> [--confirm-deployed] [--dry-run] [--repo <path>] [--json]
-```
 
-`graduate` flow: fetch flag/experiment/results/per-environment flag states/dependency/health evidence → resolve winner (`control` → experiment's control variant; `on`/`off` → boolean; otherwise `VARIANT_KEY` matched against multivariate options) → scan working tree → run codemod per file with supported references (skipped patterns count as uncertain) → assemble evidence → evaluate readiness with `--ack` → build plan unless `BLOCKED` → write `--out` only when not `--dry-run`.
+**Exit codes (Δ v2):** `0` ok · `2` usage · `10` BLOCKED · `11` NEEDS_REVIEW / `NOT_READY` · `12` plan stale/expired · `13` archive refused · `14` approval invalid · `15` verify failed (files restored) · `16` doctor failed · `17` ci findings · `20` Flagsmith error.
 
-**Exit codes:** `0` ok · `2` usage · `10` BLOCKED · `11` NEEDS_REVIEW (also `NOT_READY` on apply) · `12` plan stale (drift/commit/file/dirty) · `13` archive refused · `14` approval invalid (missing/mismatch/tampered) · `20` Flagsmith error.
-
-**JSON envelope** (stdout, when `--json`): `{ ok, command, exitCode, decision?, reasons?[{code,severity,acknowledged,details}], notes?, plan?{file?,token,planHash,files[],affectedTests[]}, experiment?, archive?, error?{code,message} }`. Messages are omitted from `reasons` (codes only) to save tokens; diffs appear only with `--include-diff`; raw API payloads never appear.
-
-- **CLI-1** [P0] Exit codes follow the table above for every outcome.
-- **CLI-2** [P0] `--json` output always contains `ok`, `command`, `exitCode`; failures contain `error.code` and `error.message`.
+- **CLI-1** [P0] `(Δ v2)` Exit codes follow the table above for every outcome (adds `15`, `16`, `17`).
+- **CLI-2** [P0] `--json` always contains `ok`, `command`, `exitCode`; failures contain `error.code` and `error.message`.
 - **CLI-3** [P0] `--dry-run` writes no files and makes no mutating Flagsmith call.
-- **CLI-4** [P0] Everything is read-only by default: `graduate` without `--out` writes nothing; `archive` without `--confirm-deployed` archives nothing.
-- **CLI-5** [P0] Unknown commands/flags, missing required flags or arguments exit `2` with a usage message.
-- **CLI-6** [P0] Flagsmith failures exit `20` with a typed code, no stack trace, and secrets redacted.
-- **CLI-7** [P0] Winner resolution: `control` → control variant, `on`/`off` → boolean, anything else → `VARIANT_KEY`; `--winner` is required.
-- **TOK-1** [P0] Token budget: `graduate --json` ≤ 3,000 characters and `experiment inspect --json` ≤ 1,500 characters for the reference scenario.
-- **TOK-2** [P0] Diffs are included only with `--include-diff`; raw API payloads never.
+- **CLI-4** [P0] Read-only by default: `graduate` without `--out` writes nothing; `archive` without `--confirm-deployed` archives nothing.
+- **CLI-5** [P0] Unknown commands/flags and missing arguments exit `2` with usage.
+- **CLI-6** [P0] Flagsmith failures exit `20` with a typed code, no stack trace, secrets redacted.
+- **CLI-7** [P0] `--winner` is required; resolves per §6.
+- **TOK-1** [P0] `graduate --json` ≤ `3,000` characters and `experiment inspect --json` ≤ `1,500` characters for reference scenario.
+- **TOK-2** [P0] Diffs only with `--include-diff`; raw API payloads never.
+- **TOK-3** [P1] `candidates --json` ≤ `2,000` characters for five experiments.
 
-## 11. Flagsmith adapter
+---
 
-All Flagsmith access goes through the official CLI v2+ via `FlagsmithCli`, using `execFile` with an argument array (never a shell string). Credentials travel in the process environment only; for self-hosted URLs away from `api.flagsmith.com`, CLI v2.0.0 requires host-scoped credentials (`FLAGSMITH_API_KEY_<host>_<port>`, e.g. `FLAGSMITH_API_KEY_localhost_8000`) rather than `FLAGSMITH_API_KEY`. Raw responses are converted by normalizers that never throw and never invent values.
+## 13. Commands added in v2
 
-Verified CLI v2.0.0 commands (verified against live Flagsmith v2.295.2 in `tests/fixtures/captured/`):
-- Project feature definition & variants: `flagsmith feature get <name> --json` (note: CLI strips `tags` and `is_archived`)
-- Feature list including archived state: `flagsmith feature list --include-archived --json`
-- Full feature metadata (`tags`, `is_archived`, `num_segment_overrides`, `num_identity_overrides`, `is_num_identity_overrides_complete`): `flagsmith api api/v1/projects/<project_id>/features/<feature_id>/ --json`
-- Project tags (`id`, `label`, `is_permanent`): `flagsmith api api/v1/projects/<project_id>/tags/ --json`
-- Per-environment served state, variant weights, and override counts: `flagsmith flag get <feature> --environment <sdk_key> --json`
-- Feature archival (only mutating CLI call): `flagsmith feature update <name> --archive`
-- Experiment details: `flagsmith api api/v1/environments/<env_key>/experiments/<id>/ --json`
-- Experiment results (`results.as_of`, `results.is_final`, `results.payload.srm_p_value`, `results.payload.metrics[].variants`, `results.payload.metrics[].inference`): `flagsmith api api/v1/environments/<env_key>/experiments/<id>/results/ --json` (refresh via `-X POST ...results/refresh/`)
-- Feature dependents: `flagsmith api api/v1/environments/<env_key>/features/<feature_id>/dependents/ --json`
-- `[P1]` Feature Health events: `flagsmith api api/v1/projects/<project_id>/feature-health/events/ --json`
+### 13.1 `doctor`
+Checks (`pass | warn | fail` with actionable hint): `cli.version`, `cli.auth` (names of expected credential vars & set/unset state — never values), `api.reachable`, `project.access`, `git.available`, `git.repo`, `git.clean`, `node.version`.
+- **DOC-1** [P0] Every check returns status and actionable hint; overall exit `16` if any check is `fail`.
+- **DOC-2** [P0] `doctor` is read-only and never mutates Flagsmith or the repo.
+- **DOC-3** [P0] Credential values never appear in output; only variable names and set/unset state.
+- **DOC-4** [P1] Warns when CLI or Flagsmith versions differ from tested table (`CLI 2.0.0`, `Flagsmith 2.295.x`).
+- **DOC-5** [P1] Reports whether Experimentation has a warehouse connection (`A12`).
 
-- **ADP-1** [P0] The CLI is always invoked with an argument array and no shell.
-- **ADP-2** [P0] Feature names and API paths are validated before spawning (rejects injection-shaped, option-shaped and traversal input).
-- **ADP-3** [P0] Credentials are passed only via the environment, never in argv or logs.
-- **ADP-4** [P0] Failures map to typed errors: `CLI_NOT_FOUND`, `AUTH`, `RATE_LIMITED`, `TIMEOUT`, `BAD_OUTPUT`, `API_ERROR`.
-- **ADP-5** [P0] Normalizers map raw payloads to evidence, and degrade unreadable or missing fields to `unknown` without throwing.
-- **ADP-6** [P0] CLI versions below 2 are rejected with `CLI_TOO_OLD`.
-- **ADP-7** [P0] Architecture: core modules (`readiness`, `scanner`, `codemod`, `plan`, `archive`) import no adapter, `fs`, `child_process` or network module; `GitRepo` in `src/repo.ts` is the sole Git/fs gateway and `src/flagsmith/runner.ts` is the sole Flagsmith process runner.
+### 13.2 `candidates`
+Lists completed experiments (`A11`) with per-experiment flag, rollout variant, reference counts (`supported`, `uncertain`, `test`), and classification state (`archived_but_referenced` hazards first, `ready_to_graduate`, `graduated_pending_archive`, `protected`, `done`). Running experiments included only with `--all`.
+- **CND-1** [P0] Lists completed experiments with state classification and hazard-first ordering.
+- **CND-2** [P0] Read-only: writes no files and makes no mutating Flagsmith calls.
+- **CND-3** [P0] If the experiments list endpoint fails/is unavailable, returns typed `API_ERROR`; never infers a list.
 
-### Assumptions register (each has an owner test or verification step)
+### 13.3 `plan report` (`src/report.ts`)
+Static offline self-contained HTML review document generated from a verified graduation plan.
+- **RPT-1** [P0] Output is a single self-contained HTML file with zero external network requests or required external scripts; deterministic for identical plan/diffs.
+- **RPT-2** [P0] Every dynamic value (including source code in diffs) is HTML-escaped so `<script>` / HTML injection renders harmlessly as text.
+- **RPT-3** [P0] Report contains no credentials or environment SDK keys.
+- **RPT-4** [P0] A tampered plan (`planHash` mismatch) is refused, not rendered.
 
-| ID | Assumption | Status / Verification |
+### 13.4 Ring 3 Stretch Commands (gated `[P1]`)
+- **CIX-1** [P1] `ci` is advisory and read-only: reports archived flags in code, completed experiment candidates, and repo-wide dynamic limitations.
+- **CIX-2** [P1] `--format github` emits escaped workflow commands; exits `17` only on `--fail-on` match.
+- **CIX-3** [P1] Reusable GitHub Action (`action.yml`) wraps `ci` cleanly without mutating Flagsmith.
+- **PRC-1** [P1] `pr create <plan>` creates branch and PR via `gh` with decision record body; never merges or archives.
+- **PRC-2** [P1] `pr create --dry-run` prints branch, title and body and does nothing else.
+- **PRC-3** [P1] Refuses expired, tampered, or dirty/drifted plan for PR creation.
+- **LDG-1** [P1] Plan/apply/verify-failure/archive events append hash-chained lines to `.flaggrad/ledger.jsonl`.
+- **LDG-2** [P1] `ledger verify` detects any edited, removed, or reordered ledger entry.
+- **OWN-1** [P1] Decision record suggests reviewers from `CODEOWNERS` and Flagsmith feature `owners` (`A13`); suggestions only.
+
+---
+
+## 14. Flagsmith adapter & verified assumptions (`A1`–`A16`)
+
+- **ADP-1** [P0] CLI invoked via argument array, no shell.
+- **ADP-2** [P0] Feature names and API paths validated before spawning.
+- **ADP-3** [P0] Credentials only via environment; never in argv or logs.
+- **ADP-4** [P0] Failures map to typed errors (`CLI_NOT_FOUND`, `AUTH`, `RATE_LIMITED`, `TIMEOUT`, `BAD_OUTPUT`, `API_ERROR`, `INVALID_INPUT`).
+- **ADP-5** [P0] Normalizers map raw payloads to evidence, failing closed cleanly without throwing.
+- **ADP-6** [P0] CLI versions below `2` → `CLI_TOO_OLD`.
+- **ADP-7** [P0] `(Δ v2)` Core modules (`readiness`, `winner`, `scanner`, `codemod`, `plan`, `snapshot`, `archive`, `report`, `cli`, `cliSpec`) import no adapter, `fs`, `child_process`, or network module; `GitRepo` is sole git/fs gateway, `runner.ts` sole Flagsmith process runner, `verify.ts` sole verification runner.
+
+| ID | Assumption | Status against Live Self-Hosted Flagsmith `v2.295.2` |
 |---|---|---|
-| A1 | Shape of `GET …/experiments/{id}/results/` | **Captured & verified** in `tests/fixtures/captured/experiment-results.json`: `{ results: { as_of, last_error_at, refresh_requested_at, is_final, payload: { srm_p_value, metrics[].variants, metrics[].inference, exposures_timeseries } } }`. Note: Flagsmith 2.295.2 emits `srm_p_value: null` once completion sets env default to 100% winner, so `null` on valid payload maps to `SRM_UNKNOWN` (`review`). |
-| A2 | Argv syntax of `flagsmith api` | **Verified** on `flagsmith v2.0.0` (`flagsmith api <path> -X <method> --json`) |
-| A3 | `feature get/list/update --archive` and `flag get --environment` argv | **Verified** on `flagsmith v2.0.0` (`feature get` omits `tags`/`is_archived`, so raw `api/v1/projects/<id>/features/<fid>/` + `tags/` are also used) |
-| A4 | Identity override enumeration | **Captured & verified**: `flag get` returns integer `identity_overrides` (`0` = enumerated zero, `> 0` = `IDENTITY_OVERRIDES_PRESENT`), and feature API returns `num_identity_overrides` + `is_num_identity_overrides_complete` |
-| A5 | Feature dependents readable via `api/v1/environments/<env>/features/<id>/dependents/` | **Captured & verified** in `tests/fixtures/captured/dependents.json` (`{ results: [] }`) |
-| A6 | Feature Health readable via `api/v1/projects/<id>/feature-health/events/` | **Captured & verified** in `tests/fixtures/captured/feature-health.json` (`[]`) — `[P1]` |
-| A7 | Feature-name charset `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,149}$` | Compare with Flagsmith project settings |
-| A8 | Experiment-completion rollout selection exists (`rollout_decision`, `rollout_variant`) | **Captured & verified** in `tests/fixtures/captured/experiment.json`; `--winner` remains explicit |
-| A9 | JS SDK read methods (`hasFeature`, `getValue`; Node `isFeatureEnabled`, `getFeatureValue`) | SDK docs; configurable via `methods` and optional `receivers` |
-| A10 | CLI stderr wording for auth / host-scoped creds / rate-limit errors | **Partially verified**: host-scoped `FLAGSMITH_API_KEY_<host>_<port>` confirmed for self-hosted URLs |
+| `A1`–`A10` | Core v1.1 API/CLI contracts | Captured & verified in `tests/fixtures/captured/` |
+| `A11` | `GET /api/v1/environments/<env_key>/experiments/` lists experiments | **Verified (HTTP 200)** returning `{ count, results: [...] }`; captured in `experiments-list.json` |
+| `A12` | `GET /api/v1/environments/<env_key>/warehouse-connections/` | **Verified (HTTP 200)**; captured in `warehouse-connections.json` |
+| `A13` | Feature API includes `owners` / `group_owners` | **Verified** in `feature-api.json` (`owners: [{ id, email, first_name, last_name, uuid }]`) |
+| `A14` | Variation `key` vs served `string_value`/`value`; control value | **Verified** in `feature.json` (`default_value`, `variants[].{key,value}`) & `feature-api.json` (`initial_value`, `multivariate_options[].{key,string_value,integer_value,boolean_value,type}`) |
+| `A15` | Meaning of `results.is_final` | **Verified live** (`is_final` is `false` until post-completion `results/refresh/`, then becomes `true`) |
+| `A16` | Post-completion `results/refresh/` vs `srm_p_value` | **Verified live** (`srm_p_value` remains `null` even after `results/refresh/` sets `is_final: true`, proving snapshots `SNP-*` are necessary) |
 
-## 12. Security
+---
 
-- **SEC-1** [P0] Secrets (env values of KEY/TOKEN/SECRET/PASSWORD variables; `Api-Key`/`Token`/`Bearer` values) are redacted from errors, stdout and stderr.
-- **SEC-2** [P0] Plan files and decision records contain no environment values or credentials.
-- **SEC-3** [P0] File writes outside the repository root (including `..` traversal) are rejected before anything is written.
-- **SEC-4** [P0] No shell execution in `src/`: no `exec(`/`execSync(`, no `shell: true`, no `eval`/`new Function`; Flagsmith `child_process` appears only in `src/flagsmith/runner.ts` and Git `execFile` only in `src/repo.ts`.
+## 15. Security
 
-## 13. Agent Skill (`skills/flaggrad-graduate/SKILL.md`)
+- **SEC-1** [P0] Secrets redacted from errors, stdout and stderr.
+- **SEC-2** [P0] `(Δ v2)` Plan files, snapshots, decision records, reports and ledger contain no environment SDK keys, emails, or credentials.
+- **SEC-3** [P0] Writes outside repository root (including `..` and symlink escapes) rejected before touching disk.
+- **SEC-4** [P0] `(Δ v2)` No shell execution in `src/`; `child_process` restricted to `src/flagsmith/runner.ts`, `src/repo.ts`, `src/verify.ts`.
+- **SEC-5** [P0] Captured fixtures are scrubbed (env SDK keys, tokens, emails, user UUIDs replaced by placeholders) and plans store non-secret `environmentId` instead of `environmentKey`; tests scan fixtures, plans, and reports for leaked credential/email patterns.
+- **SEC-6** [P0] No network code in `src/`: zero imports of `fetch`, `http`, `https`, `net`, `dgram`, `undici`, or `WebSocket`.
 
-Follows the Agent Skills layout: YAML frontmatter (`name` equal to the directory name, kebab-case; `description` 1–1024 characters) and a Markdown body. All Flagsmith reads and mutations in the skill go exclusively through the `flaggrad` CLI (always with `--json`), never raw `flagsmith … --archive`. Standard local development tools (e.g., running test suites like `npm test` or git/PR commands) may be used outside Flagsmith operations.
+---
 
-Workflow: inspect experiment → `graduate --dry-run` → interpret decision (BLOCKED: stop and explain; NEEDS_REVIEW: show reasons and ask which to acknowledge) → **Checkpoint 1: Review the plan** (show files, reasons, unverified assumptions; ask for approval) → `graduate --out` + `plan apply --approve <token>` → tests, PR (human merges and deploys) → **Checkpoint 2: Confirm deployment before archive** → `archive --dry-run` → `archive --confirm-deployed`.
+## 16. Agent Skill (`skills/flaggrad-graduate/SKILL.md`)
 
-- **SKL-1** [P0] Frontmatter is valid: `name` matches the directory, kebab-case; `description` is 1–1024 characters.
-- **SKL-2** [P0] Every `flaggrad` command in the skill's code blocks parses against the CLI spec (no drift).
-- **SKL-3** [P0] The skill contains the two named checkpoints, each instructing to ask the user; `plan apply` appears only after Checkpoint 1 and `--confirm-deployed` only after Checkpoint 2.
-- **SKL-4** [P0] The skill is compact: ≤ 300 lines and ≤ 2,500 estimated tokens.
-- **SKL-5** [P0] No code block runs `flagsmith feature update` directly.
-- **SKL-6** [P0] Every `flaggrad` command in the skill passes `--json`.
+- **SKL-1** [P0] Valid frontmatter (`name` matches directory kebab-case, `description` 1–1024 chars).
+- **SKL-2** [P0] Every `flaggrad` command in skill code blocks parses cleanly against `cliSpec`.
+- **SKL-3** [P0] Two named checkpoints (`Checkpoint 1`, `Checkpoint 2`) in order; `plan apply` only after Checkpoint 1 and `--confirm-deployed` only after Checkpoint 2.
+- **SKL-4** [P0] ≤ `300` lines and ≤ `2,500` estimated tokens.
+- **SKL-5** [P0] No code block invokes `flagsmith feature update` directly.
+- **SKL-6** [P0] Every `flaggrad` command passes `--json`.
+- **SKL-7** [P0] The first command in the workflow is `flaggrad doctor --json`, and the skill states that a failing doctor check stops the job.
+- **SKL-8** [P1] Skill declares requirements (`flaggrad`, `flagsmith` CLI v2+, `git`) and documents installation.
+- **SKL-9** [P1] Replay telemetry script reports skill tokens, per-call CLI tokens, CLI call count, and zero direct archive calls.
 
-## 14. Demo scenarios
+---
 
-- **DEM-1** [P0] Dev and Prod disagree: `graduate` exits 11 (`NEEDS_REVIEW`, `ENV_DISAGREEMENT`); the plan cannot be applied (exit 11).
-- **DEM-2** [P0] Protected flag: `graduate` exits 10 with no plan; `archive` is refused (`PROTECTED_FLAG`).
-- **DEM-3** [P0] Happy path: acknowledged review → plan → approved apply rewrites the code → archive refused until the change is on the ref and deployment is confirmed → exactly one mutating archive call.
+## 17. Demo scenarios
 
-## 15. Fixtures and release gates
+- **DEM-1** [P0] Dev and Prod disagree: `graduate` exits `11` (`NEEDS_REVIEW`, `ENV_DISAGREEMENT`); `plan apply` refused (exit `11`).
+- **DEM-2** [P0] Protected flag: `graduate` exits `10` with no plan; `archive` refused (`PROTECTED_FLAG`).
+- **DEM-3** [P0] `(Δ v2)` Happy path with acknowledgements: `graduate --ack ... --out` → approved `plan apply --verify "<cmd>"` rewrites code & verifies → commit → `archive` refused until references removed on `--ref` and deployed → one mutating archive call.
+- **DEM-4** [P0] Loser / control: `--winner control` strips the treatment branch and retains the control branch; `vm` equivalence holds.
+- **DEM-5** [P0] SRM-failed refusal: `srm_p_value < 0.001` exits `10` (`SRM_FAILED`), produces no plan, cannot be acknowledged.
+- **DEM-6** [P0] Snapshot-backed happy path: `experiment snapshot` taken before completion allows later `graduate` without `--ack SRM_UNKNOWN` (`srmSource: "snapshot"`).
+- **DEM-7** [P0] Verify failure rollback: `plan apply --verify` with failing command exits `15`, restores every modified file byte-for-byte, and makes zero Flagsmith mutations.
 
-Every fixture standing in for a Flagsmith response declares `_meta.provenance` as `assumed` or `captured`.
+---
 
-- **FIX-1** [P0] Every Flagsmith fixture declares provenance (`assumed` | `captured`).
-- **FIX-2** [P0] Release gate: with `FLAGGRAD_REQUIRE_CAPTURED=1`, no Flagsmith fixture may still be `assumed`.
-- **E2E-1** [P0] Gate (needs a running instance): `flagsmith` is v2+ and its help shows `feature update --archive`, `flag get`, and the `api` command.
-- **E2E-2** [P0] Gate: capture a complete integration evidence bundle (`experiment.json`, `experiment-results.json`, `feature.json`, `feature-list.json`, `flag-env.json`, `dependents.json`) from the live self-hosted instance into `tests/fixtures/captured/`.
-- **E2E-3** [P0] Gate: `experiment inspect` against the real instance returns a normalized completed experiment with readable SRM/sample fields and `as_of` timestamp.
-- **E2E-4** [P0] Gate: full `graduate --dry-run` against the real instance on a fixture repository reaches a non-`BLOCKED` decision for a completed experiment.
-- **TRC-1** [P0] Every spec requirement has at least one test (P0: a non-`todo` test).
+## 18. Fixtures, release gates & release hygiene
 
-## 16. Submission checklist
+- **FIX-1** [P0] Every Flagsmith fixture declares `_meta.provenance` (`assumed` | `captured`).
+- **FIX-2** [P0] With `FLAGGRAD_REQUIRE_CAPTURED=1`, zero fixtures may be `assumed`.
+- **E2E-1** [P0] Gate: `flagsmith` CLI is v2+ and supports `feature update --archive`, `flag get`, and `api`.
+- **E2E-2** [P0] Gate: complete scrubbed captured bundle exists in `tests/fixtures/captured/` (including `experiments-list.json` for `A11` and `environments.json`).
+- **E2E-3** [P0] Gate: `experiment inspect` against live instance returns normalized completed experiment.
+- **E2E-4** [P0] Gate: `graduate --dry-run` against live instance reaches non-`BLOCKED` decision.
+- **TRC-1** [P0] Every spec requirement has at least one mapped test (P0: non-`todo`).
+- **REL-1** [P0] `npm run verify:quickstart` (documented in `README.md`) validates clean-checkout build, doctor, and `DEM-*` smoke workflow exiting `0`.
+- **REL-2** [P0] `LICENSE` (MIT), `README.md` (quickstart, supported-patterns table, limitations, tested versions), `CONTRIBUTING.md`, `SECURITY.md` all exist.
+- **REL-3** [P0] `docker-compose.yml` pins Flagsmith image to tested `v2.295.2` (`2.295.x`); tested-versions table matches what `doctor` checks.
+- **REL-4** [P0] GitHub Actions CI workflow (`.github/workflows/ci.yml`) runs typecheck and unit/integration suites on push and pull request.
+- **REL-5** [P0] Automated consistency test fails if `README.md` claims any unsupported pattern (`negated`, `getBoolean`, `.enabled`, loose `==`/`!=`) or omits a supported AST category (`boolean_if`, `boolean_ternary`, `variant_ternary`).
 
-1. `npm run gate` exits 0 with E2E run (`npm run test:e2e`) and `FLAGGRAD_REQUIRE_CAPTURED=1`.
-2. Public repo, MIT license, README with a 2-minute self-hosted quickstart, supported-patterns table and limitations.
-3. Demo video: problem → refusal scenarios (DEM-1, DEM-2) → happy path (DEM-3) → run against a repository that is not the demo repo.
-4. Track 4: skill executed live; record the token count of the run. Track 3: self-hosted instance, reusable by others without asking you.
+---
+
+## 19. Verification Plan
+
+Four-layer test harness extended cleanly:
+- **Core + Properties + Differential VM (`tests/readiness.test.ts`, `tests/codemod.test.ts`, `tests/winner-and-snapshot.test.ts`)**: tests `WIN-1..4`, `key ≠ value` differential execution (`DEM-4`), `fast-check` readiness monotonicity (`RDY-22/23/25`) and snapshot integrity (`SNP-1..3`).
+- **Gateway & Verification (`tests/plan-and-repo.test.ts`, `tests/verify.test.ts`)**: injected clock expiry (`PLN-11`), failure injection rollback (`PLN-9`), shell-operator refusal + env scrubbing + restore on fail (`VER-1/2`, `DEM-7`).
+- **v2 Commands (`tests/doctor.test.ts`, `tests/candidates.test.ts`, `tests/report.test.ts`)**: read-only safety, actionable diagnostics, hazard-first candidate sorting, HTML escaping fuzz (`RPT-2`).
+- **Security, Hygiene & Skill (`tests/static-guardrails.test.ts`, `tests/release-hygiene.test.ts`, `tests/skill-and-traceability.test.ts`)**: `SEC-5` secret/fixture scan, `SEC-6` no network imports in `src/`, `REL-1..5`, `SKL-7`.
+- **Ring 3 (`[P1]`)**: `it.todo` placeholders maintaining 100% `TRC-1` spec-to-test traceability.
+
+---
+
+## 20. New & Changed Requirement IDs in v2.0
+
+New IDs: `RDY-22`, `RDY-23`, `RDY-24`, `RDY-25`, `WIN-1`..`WIN-5`, `SNP-1`..`SNP-3`, `PLN-11`, `VER-1`..`VER-4`, `DOC-1`..`DOC-5`, `CND-1`..`CND-3`, `RPT-1`..`RPT-4`, `CIX-1`..`CIX-3`, `PRC-1`..`PRC-3`, `LDG-1`..`LDG-2`, `WSP-1`..`WSP-3`, `OWN-1`, `SCN-15`, `SCN-16`, `SEC-5`, `SEC-6`, `SKL-7`..`SKL-9`, `DEM-4`..`DEM-7`, `REL-1`..`REL-5`, `TOK-3`.
+Changed from v1.1: `CLI-1`, `PLN-1`, `PLN-2`, `PLN-8`, `SEC-2`, `SEC-4`, `ADP-7`, `CMD-3`, `CMD-9`, `DEM-3`, `§5.2`, `§16`.

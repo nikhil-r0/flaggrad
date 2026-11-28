@@ -38,7 +38,9 @@ function makePlanFixture(repo: TempRepo): {
     },
     environments: [
       {
-        key: "Qc5m7bw7NjVmdzsNnNpaF5",
+        key: "Production",
+        id: "2",
+        name: "Production",
         enabled: true,
         served: { kind: "variant", value: "B" },
         segmentOverrides: "none",
@@ -46,7 +48,7 @@ function makePlanFixture(repo: TempRepo): {
       },
     ],
     health: "healthy",
-    acknowledged: ["SRM_UNKNOWN"],
+    acknowledged: ["SRM_UNKNOWN", "RESULTS_NOT_FINAL"],
     code: {
       ref: "main",
       commit: repo.head(),
@@ -61,10 +63,11 @@ function makePlanFixture(repo: TempRepo): {
   const report = evaluateReadiness(input);
   const before = repo.readFile("src/checkout.ts");
   const after = "export function run() { return 'B'; }\n";
+  const fixedNow = () => new Date("2026-11-28T12:00:00.000Z");
   const plan = buildPlan({
     readinessInput: input,
     report,
-    environment: "Qc5m7bw7NjVmdzsNnNpaF5",
+    environment: "Production",
     files: [
       {
         path: "src/checkout.ts",
@@ -74,6 +77,7 @@ function makePlanFixture(repo: TempRepo): {
       },
     ],
     affectedTests: ["tests/checkout.test.ts"],
+    now: fixedNow,
   });
   return { plan, input };
 }
@@ -148,7 +152,7 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
 
     const driftedCli = new FakeFlagsmithCli({
       flagsByEnv: {
-        Qc5m7bw7NjVmdzsNnNpaF5: {
+        "<PROD_ENV_KEY>": {
           feature: "checkout_v3",
           type: "multivariate",
           enabled: false,
@@ -165,6 +169,7 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
       approveToken: plan.planHash.slice(0, 12),
       repo: new GitRepo(repo.dir),
       flagsmith: driftedCli,
+      now: () => new Date("2026-11-28T13:00:00.000Z"),
     });
     expect(res.ok).toBe(false);
     expect(res.errorCode).toBe("FLAGSMITH_DRIFT");
@@ -185,6 +190,7 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
       approveToken: token,
       repo: new GitRepo(repo.dir),
       flagsmith: new FakeFlagsmithCli(),
+      now: () => new Date("2026-11-28T13:00:00.000Z"),
     });
     expect(dirtyRes.errorCode).toBe("REPO_DIRTY");
 
@@ -195,8 +201,37 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
       approveToken: token,
       repo: new GitRepo(repo.dir),
       flagsmith: new FakeFlagsmithCli(),
+      now: () => new Date("2026-11-28T13:00:00.000Z"),
     });
     expect(commitRes.errorCode).toBe("REPO_COMMIT_CHANGED");
+  });
+
+  it("PLN-11: expired plan is refused as PLAN_EXPIRED with injected clock and honors --ttl", async () => {
+    const repo = createTempRepo({
+      "src/checkout.ts": "export function run() { return flagsmith.getValue('checkout_v3') === 'B' ? 'B' : 'control'; }\n",
+    });
+    repos.push(repo);
+    const { input } = makePlanFixture(repo);
+    const shortPlan = buildPlan({
+      readinessInput: input,
+      report: evaluateReadiness(input),
+      environment: "Production",
+      files: [],
+      affectedTests: [],
+      ttlHours: 2,
+      now: () => new Date("2026-11-28T12:00:00.000Z"),
+    });
+    expect(shortPlan.expiresAt).toBe("2026-11-28T14:00:00.000Z");
+
+    const expiredRes = await verifyAndApplyPlan({
+      plan: shortPlan,
+      approveToken: shortPlan.planHash.slice(0, 12),
+      repo: new GitRepo(repo.dir),
+      flagsmith: new FakeFlagsmithCli(),
+      now: () => new Date("2026-11-28T14:00:01.000Z"),
+    });
+    expect(expiredRes.ok).toBe(false);
+    expect(expiredRes.errorCode).toBe("PLAN_EXPIRED");
   });
 
   it("PLN-6: evidenceHash ignores fetchedAt/key order and changes on env state or instance/project change", () => {
@@ -250,12 +285,13 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
       approveToken: reviewPlan.planHash.slice(0, 12),
       repo: new GitRepo(repo.dir),
       flagsmith: new FakeFlagsmithCli(),
+      now: () => new Date("2026-11-28T13:00:00.000Z"),
     });
     expect(res.ok).toBe(false);
     expect(res.errorCode).toBe("NOT_READY");
   });
 
-  it("PLN-8: renderDecisionRecord includes winner, acked reasons, unverified assumptions, commit, and never says 'safe to delete/remove'", () => {
+  it("PLN-8: renderDecisionRecord includes winner, acked reasons, srmSource, revert, commit, and never says 'safe to delete/remove'", () => {
     const repo = createTempRepo({
       "src/checkout.ts": "export function run() { return 'x'; }\n",
     });
@@ -265,6 +301,8 @@ describe("Plan, Approval & Git Repo Gateway (PLN-*, SEC-3)", () => {
     const md = renderDecisionRecord(plan);
     expect(md).toContain(plan.repo.commit);
     expect(md).toContain("B");
+    expect(md).toContain("SRM Source:");
+    expect(md).toContain("git revert");
     expect(md).toContain("archival");
     expect(md.toLowerCase()).not.toContain("safe to delete");
     expect(md.toLowerCase()).not.toContain("safe to remove");

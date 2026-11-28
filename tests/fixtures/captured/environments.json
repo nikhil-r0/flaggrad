@@ -1,0 +1,54 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T13:42:26.181992+00:00",
+    "command": "flagsmith api api/v1/environments/?project=1 --json"
+  },
+  "data": {
+    "count": 2,
+    "next": null,
+    "previous": null,
+    "results": [
+      {
+        "id": 1,
+        "uuid": "cce9793c-a63c-4a42-83ab-1a8b107704d4",
+        "name": "Development",
+        "api_key": "<DEV_ENV_KEY>",
+        "description": null,
+        "project": 1,
+        "minimum_change_request_approvals": null,
+        "allow_client_traits": true,
+        "banner_text": null,
+        "banner_colour": null,
+        "hide_disabled_flags": null,
+        "use_mv_v2_evaluation": true,
+        "use_identity_composite_key_for_hashing": true,
+        "hide_sensitive_data": false,
+        "use_v2_feature_versioning": false,
+        "use_identity_overrides_in_local_eval": true,
+        "is_creating": false,
+        "metadata": []
+      },
+      {
+        "id": 2,
+        "uuid": "38d5de49-dd36-4015-a003-283dfc8c4ae0",
+        "name": "Production",
+        "api_key": "<PROD_ENV_KEY>",
+        "description": null,
+        "project": 1,
+        "minimum_change_request_approvals": null,
+        "allow_client_traits": true,
+        "banner_text": null,
+        "banner_colour": null,
+        "hide_disabled_flags": null,
+        "use_mv_v2_evaluation": true,
+        "use_identity_composite_key_for_hashing": true,
+        "hide_sensitive_data": false,
+        "use_v2_feature_versioning": false,
+        "use_identity_overrides_in_local_eval": true,
+        "is_creating": false,
+        "metadata": []
+      }
+    ]
+  }
+}

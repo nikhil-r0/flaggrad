@@ -77,6 +77,30 @@ export class FlagsmithCli implements FlagsmithClient {
     return this.parseJson(out, "project tags");
   }
 
+  async listProjectEnvironments(projectId: string): Promise<unknown> {
+    const apiPath = `api/v1/environments/?project=${encodeURIComponent(projectId)}`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "project environments");
+  }
+
+  async listExperiments(envKey: string): Promise<unknown> {
+    const apiPath = `api/v1/environments/${encodeURIComponent(envKey)}/experiments/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "experiments list");
+  }
+
+  async getWarehouseConnections(envKey: string): Promise<unknown> {
+    const apiPath = `api/v1/environments/${encodeURIComponent(envKey)}/warehouse-connections/`;
+    validateApiPath(apiPath);
+    await this.ensureVersion();
+    const out = await runFlagsmithCli(["api", apiPath, "--json"], this.options);
+    return this.parseJson(out, "warehouse connections");
+  }
+
   async getFlagInEnvironment(feature: string, envKey: string): Promise<unknown> {
     validateFeatureName(feature);
     validateApiPath(envKey);

@@ -10,8 +10,18 @@ import type {
   SrmStatus,
   TagEvidence,
   TagEvidenceResult,
+  VariationSpec,
   Winner,
 } from "../types.js";
+
+/**
+ * Sample sufficiency thresholds cited from Flagsmith experimentation docs
+ * and pinned against tests/fixtures/captured/experiment-results.json (n >= 50, conversions >= 5).
+ */
+export const SAMPLE_SUFFICIENCY_THRESHOLDS = {
+  MIN_IDENTITIES_PER_VARIANT: 50,
+  MIN_OCCURRENCE_CONVERSIONS: 5,
+} as const;
 
 function asRecord(val: unknown): Record<string, unknown> | null {
   return val && typeof val === "object" && !Array.isArray(val)
@@ -118,6 +128,7 @@ export function normalizeFlag(
   }
 
   const variants: string[] = [];
+  const variations: VariationSpec[] = [];
   if (type === "multivariate") {
     variants.push("control");
     const opts = Array.isArray(f.multivariate_options)
@@ -138,7 +149,33 @@ export function normalizeFlag(
               : typeof o.id === "number"
                 ? String(o.id)
                 : null;
-      if (key && !variants.includes(key)) variants.push(key);
+      if (!key) continue;
+
+      let servedValue: string | number | boolean | null = null;
+      let valueKnown = false;
+      const mvType = typeof o.type === "string" ? o.type.toLowerCase() : "";
+      if (mvType === "int" && typeof o.integer_value === "number") {
+        servedValue = o.integer_value;
+        valueKnown = true;
+      } else if (mvType === "bool" && typeof o.boolean_value === "boolean") {
+        servedValue = o.boolean_value;
+        valueKnown = true;
+      } else if (typeof o.string_value === "string" && o.string_value.length > 0) {
+        servedValue = o.string_value;
+        valueKnown = true;
+      } else if (
+        typeof o.value === "string" ||
+        typeof o.value === "number" ||
+        typeof o.value === "boolean"
+      ) {
+        servedValue = o.value;
+        valueKnown = true;
+      }
+
+      if (!variants.includes(key)) {
+        variants.push(key);
+        variations.push({ key, value: servedValue, valueKnown });
+      }
     }
   } else if (type === "standard") {
     variants.push("on", "off");
@@ -164,6 +201,7 @@ export function normalizeFlag(
     archived,
     tags: tagsResult,
     variants,
+    ...(variations.length > 0 ? { variations } : {}),
     ...(controlValue !== undefined ? { controlValue } : {}),
   };
 }
@@ -205,7 +243,7 @@ export function evaluateSampleSufficiency(
     typeof selectedWinner === "string"
       ? selectedWinner
       : selectedWinner && typeof selectedWinner === "object" && selectedWinner.kind === "variant"
-        ? selectedWinner.value
+        ? selectedWinner.key
         : undefined;
   const controlKey = declaredVariants.includes("control") ? "control" : "control";
 
@@ -261,14 +299,14 @@ export function evaluateSampleSufficiency(
         anyUnknown = true;
         continue;
       }
-      if (st.n < 50) {
+      if (st.n < SAMPLE_SUFFICIENCY_THRESHOLDS.MIN_IDENTITIES_PER_VARIANT) {
         anyInsufficient = true;
       }
       if (isOccurrence) {
         const conversions = getOccurrenceConversions(mRec, vKey, st);
         if (conversions === null) {
           anyUnknown = true;
-        } else if (conversions < 5) {
+        } else if (conversions < SAMPLE_SUFFICIENCY_THRESHOLDS.MIN_OCCURRENCE_CONVERSIONS) {
           anyInsufficient = true;
         }
       }
@@ -343,6 +381,7 @@ export function normalizeExperiment(
   const featureId = typeof feature?.id === "number" ? feature.id : undefined;
   const featureName = typeof feature?.name === "string" ? feature.name : undefined;
   const variants: string[] = [];
+  const optionKeyById = new Map<number, string>();
   if (feature) {
     const fType = typeof feature.type === "string" ? feature.type.toUpperCase() : "";
     if (fType === "MULTIVARIATE") {
@@ -361,12 +400,30 @@ export function normalizeExperiment(
               : typeof o.id === "number"
                 ? String(o.id)
                 : null;
+        if (key && typeof o.id === "number") optionKeyById.set(o.id, key);
         if (key && !variants.includes(key)) variants.push(key);
       }
     } else if (fType === "STANDARD") {
       variants.push("on", "off");
     }
   }
+
+  const rolloutDecisionRaw =
+    typeof exp.rollout_decision === "string" ? exp.rollout_decision.toLowerCase() : null;
+  const rolloutDecision: ExperimentEvidence["rolloutDecision"] =
+    rolloutDecisionRaw === "control"
+      ? "control"
+      : rolloutDecisionRaw === "variant"
+        ? "variant"
+        : null;
+  const rolloutVariantId =
+    typeof exp.rollout_variant === "number" ? exp.rollout_variant : null;
+  const rolloutKey =
+    rolloutDecision === "control"
+      ? "control"
+      : rolloutVariantId !== null
+        ? (optionKeyById.get(rolloutVariantId) ?? String(rolloutVariantId))
+        : null;
 
   const resWrapper = asRecord(rawResults);
   const resObj = resWrapper
@@ -382,6 +439,9 @@ export function normalizeExperiment(
       status,
       variants,
       ...(variants.includes("control") ? { controlVariant: "control" } : {}),
+      ...(rolloutDecision !== null ? { rolloutDecision } : {}),
+      ...(rolloutVariantId !== null ? { rolloutVariantId } : {}),
+      ...(rolloutKey !== null ? { rolloutKey } : {}),
       resultsAvailable: false,
       srm: "unknown",
       sample: "unknown",
@@ -400,8 +460,18 @@ export function normalizeExperiment(
     srm = "unknown";
   }
 
-  // Evaluate sample sufficiency from Flagsmith metrics payload (variants, n >= 50, >= 5 occurrence conversions, inference[winner])
   const sample = evaluateSampleSufficiency(exp, payload, variants, selectedWinner);
+  const exposures: Record<string, number> = {};
+  const firstMetric = Array.isArray(payload.metrics) ? asRecord(payload.metrics[0]) : null;
+  const firstVariants = firstMetric ? asRecord(firstMetric.variants) : null;
+  if (firstVariants) {
+    for (const [k, v] of Object.entries(firstVariants)) {
+      const vr = asRecord(v);
+      if (vr && typeof vr.n === "number" && Number.isFinite(vr.n)) {
+        exposures[k] = vr.n;
+      }
+    }
+  }
 
   return {
     id: typeof exp.id === "number" || typeof exp.id === "string" ? String(exp.id) : "",
@@ -410,12 +480,16 @@ export function normalizeExperiment(
     status,
     variants,
     ...(variants.includes("control") ? { controlVariant: "control" } : {}),
+    ...(rolloutDecision !== null ? { rolloutDecision } : {}),
+    ...(rolloutVariantId !== null ? { rolloutVariantId } : {}),
+    ...(rolloutKey !== null ? { rolloutKey } : {}),
     resultsAvailable: true,
     srm,
     ...(srmPValue !== undefined ? { srmPValue } : {}),
+    ...(Object.keys(exposures).length > 0 ? { exposures } : {}),
     sample,
     asOf: typeof resObj.as_of === "string" ? resObj.as_of : null,
-    isFinal: typeof resObj.is_final === "boolean" ? resObj.is_final : false,
+    isFinal: typeof resObj.is_final === "boolean" ? resObj.is_final : "unknown",
     fetchedAt: new Date().toISOString(),
   };
 }

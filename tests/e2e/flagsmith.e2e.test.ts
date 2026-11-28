@@ -36,6 +36,8 @@ describe("Live Self-Hosted Flagsmith E2E (E2E-*)", () => {
     const required = [
       "experiment.json",
       "experiment-results.json",
+      "experiments-list.json",
+      "environments.json",
       "feature.json",
       "feature-list.json",
       "flag-prod.json",

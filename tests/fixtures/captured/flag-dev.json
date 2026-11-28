@@ -2,7 +2,7 @@
   "_meta": {
     "provenance": "captured",
     "capturedAt": "2026-11-28T09:31:50.302178+00:00",
-    "command": "flagsmith flag get checkout_v3 -e ConfXg6L4TVgv3Fgmnum2v --json"
+    "command": "flagsmith flag get checkout_v3 -e <DEV_ENV_KEY> --json"
   },
   "data": {
     "feature": "checkout_v3",

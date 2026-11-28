@@ -1,3 +1,4 @@
+import { verifySrmSnapshot } from "./snapshot.js";
 import type {
   Decision,
   EnvironmentEvidence,
@@ -5,6 +6,7 @@ import type {
   ReadinessReport,
   Reason,
   ReasonCode,
+  SrmSource,
   Winner,
 } from "./types.js";
 
@@ -14,12 +16,21 @@ function servedMatchesWinner(env: EnvironmentEvidence, winner: Winner): boolean 
   if (env.enabled === "unknown") return false;
   if (env.served.kind === "unknown" || env.served.kind === "split") return false;
   if (winner.kind === "boolean") {
-    return env.served.kind === "boolean" && env.served.value === winner.value;
+    return env.served.kind === "boolean" && env.served.value === winner.enabled;
   }
-  return env.served.kind === "variant" && env.served.value === winner.value;
+  return (
+    env.served.kind === "variant" &&
+    (env.served.value === winner.key || env.served.value === String(winner.value))
+  );
 }
 
-function isWinnerValid(input: ReadinessInput): "missing" | "invalid" | "valid" {
+function isWinnerValid(
+  input: ReadinessInput,
+): "missing" | "invalid" | "value_unknown" | "valid" {
+  if (input.winnerResolutionError === "WINNER_MISSING") return "missing";
+  if (input.winnerResolutionError === "WINNER_INVALID") return "invalid";
+  if (input.winnerResolutionError === "WINNER_VALUE_UNKNOWN") return "value_unknown";
+
   const { winner, flag, experiment } = input;
   if (!winner) return "missing";
 
@@ -28,9 +39,11 @@ function isWinnerValid(input: ReadinessInput): "missing" | "invalid" | "valid" {
 
   if (flag.type === "multivariate") {
     if (winner.kind !== "variant") return "invalid";
-    if (knownVariants.length > 0 && !knownVariants.includes(winner.value)) {
+    if (knownVariants.length > 0 && !knownVariants.includes(winner.key)) {
       return "invalid";
     }
+    const spec = flag.variations?.find((v) => v.key === winner.key);
+    if (spec && !spec.valueKnown) return "value_unknown";
     return "valid";
   }
 
@@ -39,7 +52,7 @@ function isWinnerValid(input: ReadinessInput): "missing" | "invalid" | "valid" {
   }
 
   // Flag type unknown: fail closed against winner validation
-  if (winner.kind === "variant" && knownVariants.includes(winner.value)) {
+  if (winner.kind === "variant" && knownVariants.includes(winner.key)) {
     return "valid";
   }
   return "invalid";
@@ -68,7 +81,7 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
     });
   };
 
-  // 1. Experiment status checks (RDY-1)
+  // 1. Experiment status & feature match checks (RDY-1)
   if (
     (input.experiment.featureName &&
       input.flag.name &&
@@ -91,15 +104,52 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
     addReason("EXPERIMENT_STATUS_UNKNOWN", "block", [input.experiment.id]);
   }
 
-  // 2. Results & statistical checks (RDY-2, RDY-3, RDY-15)
+  // 2. Results, finality, SRM (with snapshot continuity), and sample checks (RDY-2, RDY-3, RDY-15, RDY-22, RDY-23)
+  let srmSource: SrmSource = "none";
+  let snapshotIgnoredNote: string | null = null;
+
   if (!input.experiment.resultsAvailable) {
     addReason("RESULTS_UNAVAILABLE", "block");
   } else {
+    if (input.experiment.isFinal !== true) {
+      addReason("RESULTS_NOT_FINAL", "review", [
+        input.experiment.isFinal === false ? "is_final=false" : "is_final=unknown",
+      ]);
+      unverified.push("Experiment results are not marked final (results.is_final is not true)");
+    }
+
     if (input.experiment.srm === "fail") {
+      srmSource = "live";
       addReason("SRM_FAILED", "block");
-    } else if (input.experiment.srm === "unknown") {
-      addReason("SRM_UNKNOWN", "review", ["srm_p_value unavailable"]);
-      unverified.push("SRM check was not computed by Flagsmith (srm_p_value: null)");
+    } else if (input.experiment.srm === "pass") {
+      srmSource = "live";
+    } else {
+      // Live SRM is unknown (e.g., srm_p_value: null after completion rollout) -> check snapshot continuity (RDY-23, SNP-2/3)
+      let usedSnapshot = false;
+      if (input.snapshot) {
+        const snapCheck = verifySrmSnapshot(input.snapshot, {
+          instance: input.instance,
+          experimentId: input.experiment.id,
+        });
+        if (!snapCheck.valid) {
+          snapshotIgnoredNote = `Snapshot ignored (${snapCheck.reason})`;
+        } else {
+          const snapP = snapCheck.snapshot.results.srmPValue;
+          if (typeof snapP === "number" && Number.isFinite(snapP)) {
+            srmSource = "snapshot";
+            usedSnapshot = true;
+            if (snapP < 0.001) {
+              addReason("SRM_FAILED", "block", ["snapshot_srm_failed"]);
+            }
+          }
+        }
+      }
+
+      if (!usedSnapshot) {
+        srmSource = "none";
+        addReason("SRM_UNKNOWN", "review", ["srm_p_value unavailable"]);
+        unverified.push("SRM check was not computed by Flagsmith (srm_p_value: null)");
+      }
     }
 
     if (input.experiment.sample === "insufficient") {
@@ -134,12 +184,27 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
     unverified.push("Flag archive status could not be verified");
   }
 
-  // 4. Winner validation (RDY-5)
+  // 4. Winner validation & rollout agreement (RDY-5, WIN-1..3, RDY-25)
   const winnerCheck = isWinnerValid(input);
   if (winnerCheck === "missing") {
     addReason("WINNER_MISSING", "block");
+  } else if (winnerCheck === "value_unknown") {
+    addReason("WINNER_VALUE_UNKNOWN", "block");
   } else if (winnerCheck === "invalid") {
     addReason("WINNER_INVALID", "block");
+  } else if (input.winner?.kind === "variant") {
+    const expectedRolloutKey =
+      input.experiment.rolloutDecision === "control"
+        ? (input.experiment.controlVariant ?? "control")
+        : input.experiment.rolloutDecision === "variant"
+          ? input.experiment.rolloutKey
+          : null;
+    if (expectedRolloutKey && input.winner.key !== expectedRolloutKey) {
+      addReason("WINNER_DIFFERS_FROM_ROLLOUT", "review", [
+        `selected:${input.winner.key}`,
+        `rollout:${expectedRolloutKey}`,
+      ]);
+    }
   }
 
   // 5. Feature Health [P1] (RDY-6)
@@ -181,6 +246,7 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
       const match = input.environments.find(
         (e) =>
           e.key.toLowerCase() === needle ||
+          (e.id !== undefined && e.id.toLowerCase() === needle) ||
           (e.name !== undefined && e.name.toLowerCase() === needle),
       );
       if (!match) missing.push(reqEnv);
@@ -194,27 +260,28 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
   }
 
   for (const env of checkedEnvs) {
+    const envLabel = env.name ?? env.key ?? env.id ?? "unknown";
     if (env.enabled === "unknown" || env.served.kind === "unknown") {
-      addReason("ENV_STATE_UNKNOWN", "review", [env.key]);
-    } else if (input.winner && !servedMatchesWinner(env, input.winner)) {
-      addReason("ENV_DISAGREEMENT", "review", [env.key]);
+      addReason("ENV_STATE_UNKNOWN", "review", [envLabel]);
+    } else if (input.winner && winnerCheck === "valid" && !servedMatchesWinner(env, input.winner)) {
+      addReason("ENV_DISAGREEMENT", "review", [envLabel]);
     }
 
     if (env.segmentOverrides === "present") {
-      addReason("SEGMENT_OVERRIDES_PRESENT", "review", [env.key]);
+      addReason("SEGMENT_OVERRIDES_PRESENT", "review", [envLabel]);
       unverified.push(
-        `Segment overrides exist in ${env.key} and were not compared against the winner`,
+        `Segment overrides exist in ${envLabel} and were not compared against the winner`,
       );
     } else if (env.segmentOverrides === "unknown") {
-      addReason("SEGMENT_OVERRIDES_UNKNOWN", "review", [env.key]);
+      addReason("SEGMENT_OVERRIDES_UNKNOWN", "review", [envLabel]);
     }
 
     if (env.identityOverrides.status === "not_enumerated") {
-      addReason("IDENTITY_OVERRIDES_NOT_ENUMERATED", "review", [env.key]);
-      unverified.push(`Identity overrides were not enumerated in ${env.key}`);
+      addReason("IDENTITY_OVERRIDES_NOT_ENUMERATED", "review", [envLabel]);
+      unverified.push(`Identity overrides were not enumerated in ${envLabel}`);
     } else if (env.identityOverrides.count > 0) {
       addReason("IDENTITY_OVERRIDES_PRESENT", "review", [
-        `${env.key}:${env.identityOverrides.count}`,
+        `${envLabel}:${env.identityOverrides.count}`,
       ]);
     }
   }
@@ -251,10 +318,14 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
 
   const notes: string[] = [
     `Verified scope: ${input.code.ref}@${input.code.commit}${input.code.dirty ? " (dirty)" : ""}`,
+    `SRM source: ${srmSource}`,
   ];
+  if (snapshotIgnoredNote) {
+    notes.push(snapshotIgnoredNote);
+  }
   if (input.experiment.asOf) {
     notes.push(
-      `Experiment results as_of: ${input.experiment.asOf} (is_final=${Boolean(input.experiment.isFinal)})`,
+      `Experiment results as_of: ${input.experiment.asOf} (is_final=${String(input.experiment.isFinal ?? "unknown")})`,
     );
   }
   if (input.health === "not_checked") {
@@ -265,14 +336,12 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
       `Known limitation (unresolved_dynamic_flag_access): ${input.code.repoDynamicFindings.length} dynamic flag read(s) across repository`,
     );
   }
-  notes.push(
-    "Status indicates codemod readiness only; other repositories/clients were not scanned.",
-  );
 
   return {
     decision,
     reasons,
-    unverified: [...new Set(unverified)],
+    srmSource,
+    unverified,
     notes,
   };
 }

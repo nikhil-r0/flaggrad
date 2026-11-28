@@ -87,17 +87,19 @@ git add -A && git commit -m "init: sample app with checkout_v3 experiment"
 - **Narration:**
   > "Experiments end, but their feature flags and losing code paths remain in production. AI coding tools can delete `if` statements all day—but doing so without verifying statistical validity, environment drift, or deployment order breaks apps. FlagGrad verifies real Flagsmith evidence, refuses when data is missing, and graduates winning behavior into permanent code."
 
-### Beat 2: Real Flagsmith Integration & `SRM_UNKNOWN` (`0:15 – 0:40`)
-- **Command:**
+### Beat 2: Preflight, Candidate Triage & `SRM_UNKNOWN` (`0:15 – 0:40`)
+- **Commands:**
   ```bash
+  flaggrad doctor --json
+  flaggrad candidates --environment "$FLAGSMITH_ENVIRONMENT" --json
   flaggrad experiment inspect "$FLAGGRAD_E2E_EXPERIMENT_ID" \
     --environment "$FLAGSMITH_ENVIRONMENT" --json
   ```
 - **Point out on screen:**
-  - Compact JSON response (`411` chars, well under the `1,500`-char `TOK-1` budget).
-  - Completed status, verified sample sufficiency (`n >= 50` per variant and `>= 5` conversions on occurrence metrics), freshness timestamp `asOf`.
-  - Honest `srm: "unknown"` (`srmPValue: null`).
-- **Talking point:** Explain that when Flagsmith `v2.295.2` completes an experiment and rolls out 100% to the winner, `srm_p_value` is emitted as `null`. FlagGrad surfaces this honestly instead of fabricating a green checkmark.
+  - `doctor` verifies Flagsmith API connectivity, git state, and CLI compatibility before mutating anything (`DOC-1`–`DOC-3`).
+  - `candidates` surfaces ranked ready/review/blocked experiments across the environment (`CND-1`–`CND-3`), plus `experiment snapshot` preserves historical SRM p-values across Flagsmith completion (`SNP-1`–`SNP-3`).
+  - Compact JSON response (`<= 1,500`-char `TOK-1` budget), completed status, verified sample sufficiency, freshness timestamp `asOf`, and honest `srm: "unknown"` (`srmPValue: null`).
+- **Talking point:** Explain that when Flagsmith `v2.295.2` completes an experiment and rolls out 100% to the winner, `srm_p_value` is emitted as `null`. FlagGrad surfaces this honestly (or reads an earlier pre-completion snapshot) instead of fabricating a green checkmark.
 
 ### Beat 3: Two Safety Refusals (`0:40 – 1:05`)
 - **Refusal 1: Protected Flag (`DEM-2`, exit `10`):**
@@ -124,27 +126,28 @@ git add -A && git commit -m "init: sample app with checkout_v3 experiment"
   - *Talking point:* Flagsmith staging is still split 50/50 while production is on B. FlagGrad stops the engineer before modifying code.
 
 ### Beat 4: Main Graduation Workflow (`1:05 – 2:10`)
-1. **Acknowledge review items & generate plan:**
+1. **Acknowledge review items & generate plan (with `--winner rollout`):**
    ```bash
    flaggrad graduate checkout_v3 \
      --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
      --environment "$FLAGSMITH_ENVIRONMENT" \
      --environments "$FLAGSMITH_ENVIRONMENT,$FLAGGRAD_DEV_ENV" \
-     --winner B \
+     --winner rollout \
      --ack ENV_DISAGREEMENT,SRM_UNKNOWN \
      --out graduation-plan.json --json
+   flaggrad plan report graduation-plan.json --html graduation-report.html --json
    ```
-   Show generated plan and note the emitted 12-char approval token.
+   Show the generated v2 plan (separation of `winner.key` vs. `winner.value` via `--winner rollout`, redacted `environmentId`, and 12-char approval token) plus the self-contained HTML decision report (`RPT-1`–`RPT-4`).
 2. **Prove tamper/approval safeguard (`exit 14`):**
    ```bash
    flaggrad plan apply graduation-plan.json --approve wrongtoken12 --json
    ```
    Show `APPROVAL_MISMATCH` (`exit 14`) — zero disk modifications.
-3. **Apply with correct token, inspect diff & test:**
+3. **Apply with verification & atomic rollback check (`DEM-7`):**
+   Show that failing verification restores every modified file atomically before applying with the passing suite:
    ```bash
-   flaggrad plan apply graduation-plan.json --approve "<emitted-12-char-token>" --json
+   flaggrad plan apply graduation-plan.json --approve "<emitted-12-char-token>" --verify "npm test" --json
    git diff src/checkout.ts
-   npm test
    ```
    Highlight the AST transformation:
    - Winning variant copy `"Complete Express Checkout"` survived cleanly.
@@ -184,7 +187,7 @@ git add -A && git commit -m "init: sample app with checkout_v3 experiment"
 ### Beat 6: Track 4 Agent Skill & Close (`2:35 – 2:55`)
 - **Visual:** Show `skills/flaggrad-graduate/SKILL.md` alongside the live transcript in `docs/live-skill-run.md`.
 - **Highlights:**
-  - Compact skill definition (`52` lines, `578` estimated tokens).
-  - All operations route through `flaggrad --json` (`~762` est. tokens total across all 6 commands; zero direct `flagsmith feature update` calls).
-  - Two mandatory human-in-the-loop checkpoints: **Checkpoint 1** (approval before `plan apply`) and **Checkpoint 2** (deployment confirmation before `archive --confirm-deployed`).
-- **Close:** Display the pre-run gate overlay (`Summary: 104 requirements | PASS=101 FAIL=0 BACKLOG=3 (with E2E)` from `FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate`) and project URL (`https://github.com/nikhil-r0/flaggrad`).
+  - Compact skill definition (`62` lines, `3,078` chars / `~770` est. tokens — includes Step 0 `doctor` preflight and `experiment snapshot`).
+  - All operations route through `flaggrad --json` (zero direct `flagsmith feature update` calls).
+  - Two mandatory human-in-the-loop checkpoints: **Checkpoint 1** (approval before `plan apply --verify`) and **Checkpoint 2** (deployment confirmation before `archive --confirm-deployed`).
+- **Close:** Display the pre-run gate overlay (`Summary: 162 requirements | PASS=136 FAIL=0 BACKLOG=26 (with E2E)` from `FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate`) and project URL (`https://github.com/nikhil-r0/flaggrad`).

@@ -52,9 +52,9 @@ function evaluateModule(
 
   const stubFlagsmith = {
     hasFeature: (k: string) =>
-      k === flagKey && winner.kind === "boolean" ? winner.value : false,
+      k === flagKey && winner.kind === "boolean" ? winner.enabled : false,
     isFeatureEnabled: (k: string) =>
-      k === flagKey && winner.kind === "boolean" ? winner.value : false,
+      k === flagKey && winner.kind === "boolean" ? winner.enabled : false,
     getValue: (k: string) =>
       k === flagKey && winner.kind === "variant" ? winner.value : null,
     getFeatureValue: (k: string) =>

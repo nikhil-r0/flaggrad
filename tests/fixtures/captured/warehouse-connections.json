@@ -1,0 +1,23 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T13:42:26.181992+00:00",
+    "command": "flagsmith api api/v1/environments/<PROD_ENV_KEY>/warehouse-connections/ --json"
+  },
+  "data": [
+    {
+      "id": 1,
+      "warehouse_type": "postgres",
+      "status": "connected",
+      "status_detail": null,
+      "name": "Flagsmith database - Production",
+      "config": {
+        "source": "flagsmith_database"
+      },
+      "created_at": "2026-11-28T09:26:58.874507Z",
+      "total_events_received": 1320,
+      "unique_events_count": 2,
+      "last_event_received_at": "2026-11-28T10:32:14.302000+00:00"
+    }
+  ]
+}

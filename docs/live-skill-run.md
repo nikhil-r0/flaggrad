@@ -10,7 +10,7 @@ This document records the end-to-end execution of [`skills/flaggrad-graduate/SKI
 
 1. **Inspect experiment (`exit 0`)**
    ```bash
-   flaggrad experiment inspect 4 --environment Qc5m7bw7NjVmdzsNnNpaF5 --json
+   flaggrad experiment inspect 4 --environment <PROD_ENV_KEY> --json
    ```
    Returned `status: "completed"`, `resultsAvailable: true`, `sample: "sufficient"`, `srm: "unknown"`, `srmPValue: null`, `isFinal: false`, variants `["control", "express"]`.
 
@@ -18,8 +18,8 @@ This document records the end-to-end execution of [`skills/flaggrad-graduate/SKI
    ```bash
    flaggrad graduate checkout_skill_1795861932264 \
      --experiment 4 \
-     --environment Qc5m7bw7NjVmdzsNnNpaF5 \
-     --environments Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v \
+     --environment <PROD_ENV_KEY> \
+     --environments <PROD_ENV_KEY>,<DEV_ENV_KEY> \
      --winner express \
      --dry-run --json
    ```
@@ -31,8 +31,8 @@ This document records the end-to-end execution of [`skills/flaggrad-graduate/SKI
    ```bash
    flaggrad graduate checkout_skill_1795861932264 \
      --experiment 4 \
-     --environment Qc5m7bw7NjVmdzsNnNpaF5 \
-     --environments Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v \
+     --environment <PROD_ENV_KEY> \
+     --environments <PROD_ENV_KEY>,<DEV_ENV_KEY> \
      --winner express \
      --ack ENV_DISAGREEMENT,SRM_UNKNOWN \
      --out graduation-plan.json --json

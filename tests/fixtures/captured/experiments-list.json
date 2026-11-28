@@ -1,0 +1,184 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T13:41:16.594861+00:00",
+    "command": "flagsmith api api/v1/environments/<PROD_ENV_KEY>/experiments/ --json"
+  },
+  "data": {
+    "count": 4,
+    "next": null,
+    "previous": null,
+    "results": [
+      {
+        "id": 4,
+        "feature": {
+          "id": 4,
+          "name": "checkout_skill_1795861932264",
+          "type": "MULTIVARIATE",
+          "initial_value": "control",
+          "multivariate_options": [
+            {
+              "id": 3,
+              "uuid": "0ccb7531-599e-4f51-880c-83d302a92880",
+              "type": "unicode",
+              "integer_value": null,
+              "string_value": "express",
+              "boolean_value": null,
+              "default_percentage_allocation": 100.0,
+              "key": "express"
+            }
+          ]
+        },
+        "name": "checkout_skill_1795861932264_test",
+        "hypothesis": "Express checkout improves completion rate.",
+        "status": "completed",
+        "metrics": [
+          {
+            "id": 4,
+            "metric": 1,
+            "metric_name": "checkout_completed",
+            "aggregation": "occurrence",
+            "direction": "up",
+            "expected_direction": "increase",
+            "created_at": "2026-11-28T10:32:12.676425Z"
+          }
+        ],
+        "created_at": "2026-11-28T10:32:12.673140Z",
+        "updated_at": "2026-11-28T10:32:18.746397Z",
+        "started_at": "2026-11-28T10:32:13.027328Z",
+        "ended_at": "2026-11-28T10:32:18.544151Z",
+        "rollout_decision": "variant",
+        "rollout_variant": 3
+      },
+      {
+        "id": 3,
+        "feature": {
+          "id": 3,
+          "name": "checkout_v3",
+          "type": "MULTIVARIATE",
+          "initial_value": "control",
+          "multivariate_options": [
+            {
+              "id": 2,
+              "uuid": "04e552c0-0781-429b-ad81-0f76ae7bcea5",
+              "type": "unicode",
+              "integer_value": null,
+              "string_value": "B",
+              "boolean_value": null,
+              "default_percentage_allocation": 100.0,
+              "key": "B"
+            }
+          ]
+        },
+        "name": "checkout_v3_test",
+        "hypothesis": "B wins",
+        "status": "completed",
+        "metrics": [
+          {
+            "id": 3,
+            "metric": 1,
+            "metric_name": "checkout_completed",
+            "aggregation": "occurrence",
+            "direction": "up",
+            "expected_direction": "increase",
+            "created_at": "2026-11-28T09:30:31.657608Z"
+          }
+        ],
+        "created_at": "2026-11-28T09:30:31.655550Z",
+        "updated_at": "2026-11-28T09:30:38.466868Z",
+        "started_at": "2026-11-28T09:30:31.979068Z",
+        "ended_at": "2026-11-28T09:30:38.243266Z",
+        "rollout_decision": "variant",
+        "rollout_variant": 2
+      },
+      {
+        "id": 2,
+        "feature": {
+          "id": 1,
+          "name": "checkout_variant",
+          "type": "MULTIVARIATE",
+          "initial_value": "control",
+          "multivariate_options": [
+            {
+              "id": 1,
+              "uuid": "bd2dde1f-77f8-4aff-ac17-db070b398ebb",
+              "type": "unicode",
+              "integer_value": null,
+              "string_value": "B",
+              "boolean_value": null,
+              "default_percentage_allocation": 0.0,
+              "key": "B"
+            }
+          ]
+        },
+        "name": "checkout_v2_real",
+        "hypothesis": "Variant B beats control.",
+        "status": "running",
+        "metrics": [
+          {
+            "id": 2,
+            "metric": 1,
+            "metric_name": "checkout_completed",
+            "aggregation": "occurrence",
+            "direction": "up",
+            "expected_direction": "increase",
+            "created_at": "2026-11-28T09:30:02.632783Z"
+          }
+        ],
+        "created_at": "2026-11-28T09:30:02.630557Z",
+        "updated_at": "2026-11-28T09:30:03.016740Z",
+        "started_at": "2026-11-28T09:30:02.979602Z",
+        "ended_at": null,
+        "rollout_decision": null,
+        "rollout_variant": null
+      },
+      {
+        "id": 1,
+        "feature": {
+          "id": 1,
+          "name": "checkout_variant",
+          "type": "MULTIVARIATE",
+          "initial_value": "control",
+          "multivariate_options": [
+            {
+              "id": 1,
+              "uuid": "bd2dde1f-77f8-4aff-ac17-db070b398ebb",
+              "type": "unicode",
+              "integer_value": null,
+              "string_value": "B",
+              "boolean_value": null,
+              "default_percentage_allocation": 0.0,
+              "key": "B"
+            }
+          ]
+        },
+        "name": "checkout_v2_test",
+        "hypothesis": "Variant B increases checkout completion rate.",
+        "status": "completed",
+        "metrics": [
+          {
+            "id": 1,
+            "metric": 1,
+            "metric_name": "checkout_completed",
+            "aggregation": "occurrence",
+            "direction": "up",
+            "expected_direction": "increase",
+            "created_at": "2026-11-28T09:28:19.218813Z"
+          }
+        ],
+        "created_at": "2026-11-28T09:28:19.215105Z",
+        "updated_at": "2026-11-28T09:28:20.414121Z",
+        "started_at": "2026-11-28T09:28:19.574537Z",
+        "ended_at": "2026-11-28T09:28:20.165474Z",
+        "rollout_decision": "variant",
+        "rollout_variant": 1
+      }
+    ],
+    "status_counts": {
+      "created": 0,
+      "running": 1,
+      "paused": 0,
+      "completed": 3
+    }
+  }
+}

@@ -133,13 +133,13 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--experiment",
         "3",
         "--environment",
-        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "Production",
         "--winner",
         "B",
         "--environments",
-        "Qc5m7bw7NjVmdzsNnNpaF5,ConfXg6L4TVgv3Fgmnum2v",
+        "Production,Development",
         "--ack",
-        "SRM_UNKNOWN,ENV_DISAGREEMENT",
+        "SRM_UNKNOWN,ENV_DISAGREEMENT,RESULTS_NOT_FINAL",
         "--out",
         outPath,
         "--json",
@@ -149,6 +149,10 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
 
     expect(grad.exitCode).toBe(0);
     expect(grad.decision).toBe("READY_AFTER_MANUAL_REVIEW");
+    // SEC-5: persisted plan stores environmentId instead of raw SDK key
+    const writtenPlan = JSON.parse(fs.readFileSync(outPath, "utf8")) as Record<string, unknown>;
+    expect((writtenPlan.instance as Record<string, unknown>).environmentId).toBe("2");
+    expect(fs.readFileSync(outPath, "utf8")).not.toContain("Qc5m7bw7NjVmdzsNnNpaF5");
     const token = grad.plan!.token;
 
     const apply = await runCliCommand(
@@ -167,6 +171,131 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     );
     expect(arch.exitCode).toBe(0);
     expect(cli.mutatingCalls).toHaveLength(1);
+  });
+
+  it("DEM-4: loser / control rollback strips variant and retains control path", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const cli = new FakeFlagsmithCli();
+    const outPath = path.join(os.tmpdir(), `flaggrad-dem4-${Date.now()}.json`);
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "control",
+        "--ack",
+        "SRM_UNKNOWN,RESULTS_NOT_FINAL,WINNER_DIFFERS_FROM_ROLLOUT,ENV_DISAGREEMENT",
+        "--out",
+        outPath,
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(0);
+    const apply = await runCliCommand(
+      ["plan", "apply", outPath, "--approve", grad.plan!.token, "--json"],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(apply.exitCode).toBe(0);
+    expect(repo.readFile("src/checkout.ts")).toContain("return 'slow';");
+    fs.rmSync(outPath, { force: true });
+  });
+
+  it("DEM-5: SRM failed (srm_p_value < 0.001) exits 10 with no plan and cannot be acknowledged", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+    const badRes = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "tests/fixtures/captured/experiment-results.json"),
+        "utf8",
+      ),
+    ) as { data: { results: { is_final?: boolean; payload: { srm_p_value: number | null } } } };
+    badRes.data.results.is_final = true;
+    badRes.data.results.payload.srm_p_value = 0.0002;
+
+    const cli = new FakeFlagsmithCli({ experimentResults: badRes.data });
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--ack",
+        "SRM_FAILED",
+        "--dry-run",
+        "--json",
+      ],
+      { flagsmith: cli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(10);
+    expect(grad.decision).toBe("BLOCKED");
+    expect(grad.plan).toBeUndefined();
+    expect(grad.reasons?.find((r) => r.code === "SRM_FAILED")?.acknowledged).toBe(false);
+  });
+
+  it("DEM-6: snapshot taken before completion lifts SRM_UNKNOWN on later graduate without ack", async () => {
+    const repo = createTempRepo({ "src/checkout.ts": SAMPLE_SRC });
+    repos.push(repo);
+
+    const preRes = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "tests/fixtures/captured/experiment-results.json"),
+        "utf8",
+      ),
+    ) as { data: { results: { is_final?: boolean; payload: { srm_p_value: number | null } } } };
+    preRes.data.results.is_final = true;
+    preRes.data.results.payload.srm_p_value = 0.42;
+
+    const preCli = new FakeFlagsmithCli({ experimentResults: preRes.data });
+    const snap = await runCliCommand(
+      ["experiment", "snapshot", "3", "--environment", "Qc5m7bw7NjVmdzsNnNpaF5", "--json"],
+      {
+        flagsmith: preCli,
+        repo: new GitRepo(repo.dir),
+        projectId: "1",
+        now: () => new Date("2026-11-28T11:00:00.000Z"),
+      },
+    );
+    expect(snap.exitCode).toBe(0);
+
+    const postRes = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "tests/fixtures/captured/experiment-results.json"),
+        "utf8",
+      ),
+    ) as { data: { results: { is_final?: boolean; payload: { srm_p_value: number | null } } } };
+    postRes.data.results.is_final = true;
+    postRes.data.results.payload.srm_p_value = null;
+
+    const postCli = new FakeFlagsmithCli({ experimentResults: postRes.data });
+    const grad = await runCliCommand(
+      [
+        "graduate",
+        "checkout_v3",
+        "--experiment",
+        "3",
+        "--environment",
+        "Qc5m7bw7NjVmdzsNnNpaF5",
+        "--winner",
+        "B",
+        "--dry-run",
+        "--json",
+      ],
+      { flagsmith: postCli, repo: new GitRepo(repo.dir), projectId: "1" },
+    );
+    expect(grad.exitCode).toBe(0);
+    expect(grad.decision).toBe("READY_FOR_CODEMOD");
+    expect(grad.notes?.join("\n")).toContain("SRM source: snapshot");
   });
 
   it("CLI-1, CLI-2, CLI-5: usage errors exit 2, stale plan exits 12, invalid approval exits 14 with --json error envelope", async () => {
@@ -197,7 +326,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--winner",
         "B",
         "--ack",
-        "SRM_UNKNOWN,ENV_DISAGREEMENT",
+        "SRM_UNKNOWN,ENV_DISAGREEMENT,RESULTS_NOT_FINAL",
         "--out",
         outPath,
         "--json",
@@ -222,6 +351,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
     expect(stale.exitCode).toBe(12);
     expect(stale.ok).toBe(false);
     expect(stale.error?.code).toBe("REPO_DIRTY");
+    fs.rmSync(outPath, { force: true });
   });
 
   it("CLI-3 & CLI-4: --dry-run and default read-only commands write zero files and make zero mutating calls", async () => {
@@ -240,7 +370,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--winner",
         "B",
         "--ack",
-        "SRM_UNKNOWN",
+        "SRM_UNKNOWN,RESULTS_NOT_FINAL",
         "--dry-run",
         "--json",
       ],
@@ -294,7 +424,7 @@ describe("CLI, Token Budgets & Demo Scenarios (CLI-*, TOK-*, DEM-*)", () => {
         "--winner",
         "B",
         "--ack",
-        "SRM_UNKNOWN",
+        "SRM_UNKNOWN,RESULTS_NOT_FINAL",
         "--dry-run",
         "--json",
       ],
