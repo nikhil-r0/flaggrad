@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:43.890482+00:00",
+    "command": "flagsmith feature list --include-archived --json"
+  },
+  "data": [
+    {
+      "id": 1,
+      "name": "checkout_variant",
+      "type": "multivariate",
+      "default_value": "control",
+      "enabled": true,
+      "variants": [
+        {
+          "id": 1,
+          "value": "B",
+          "weight": 50,
+          "key": "B"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "protected_checkout",
+      "type": "standard",
+      "default_value": null,
+      "enabled": false
+    },
+    {
+      "id": 3,
+      "name": "checkout_v3",
+      "type": "multivariate",
+      "default_value": "control",
+      "enabled": true,
+      "variants": [
+        {
+          "id": 2,
+          "value": "B",
+          "weight": 50,
+          "key": "B"
+        }
+      ]
+    }
+  ]
+}

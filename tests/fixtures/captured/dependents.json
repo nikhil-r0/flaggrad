@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:51.473299+00:00",
+    "command": "flagsmith api api/v1/environments/Qc5m7bw7NjVmdzsNnNpaF5/features/2/dependents/ --json"
+  },
+  "data": {
+    "results": []
+  }
+}

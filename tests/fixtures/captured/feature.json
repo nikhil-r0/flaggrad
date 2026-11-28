@@ -1,0 +1,22 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:40.833296+00:00",
+    "command": "flagsmith feature get checkout_v3 --json"
+  },
+  "data": {
+    "id": 3,
+    "name": "checkout_v3",
+    "type": "multivariate",
+    "default_value": "control",
+    "enabled": true,
+    "variants": [
+      {
+        "id": 2,
+        "value": "B",
+        "weight": 50,
+        "key": "B"
+      }
+    ]
+  }
+}

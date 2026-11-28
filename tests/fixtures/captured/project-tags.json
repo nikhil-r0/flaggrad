@@ -1,0 +1,25 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:32:19.781797+00:00",
+    "command": "flagsmith api api/v1/projects/1/tags/ --json"
+  },
+  "data": {
+    "count": 1,
+    "next": null,
+    "previous": null,
+    "results": [
+      {
+        "id": 1,
+        "label": "permanent",
+        "color": "#FF0000",
+        "description": null,
+        "project": 1,
+        "uuid": "cfc3ab53-96f2-4817-ba93-2f00855c3329",
+        "is_permanent": true,
+        "is_system_tag": false,
+        "type": "NONE"
+      }
+    ]
+  }
+}

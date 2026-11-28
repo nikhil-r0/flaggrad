@@ -1,0 +1,53 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:32:17.698560+00:00",
+    "command": "flagsmith api api/v1/projects/1/features/3/ --json"
+  },
+  "data": {
+    "id": 3,
+    "name": "checkout_v3",
+    "type": "MULTIVARIATE",
+    "default_enabled": true,
+    "initial_value": "control",
+    "created_date": "2026-11-28T09:30:31.376515Z",
+    "description": null,
+    "tags": [],
+    "multivariate_options": [
+      {
+        "id": 2,
+        "uuid": "04e552c0-0781-429b-ad81-0f76ae7bcea5",
+        "type": "unicode",
+        "integer_value": null,
+        "string_value": "B",
+        "boolean_value": null,
+        "default_percentage_allocation": 50.0,
+        "key": "B"
+      }
+    ],
+    "is_archived": false,
+    "owners": [
+      {
+        "id": 1,
+        "email": "flaggrad-e2e@example.com",
+        "first_name": "FlagGrad",
+        "last_name": "Bot",
+        "last_login": "2026-11-28T09:32:15.331980Z",
+        "uuid": "6affbfc1-85d6-4e42-a1ee-787dec19b540"
+      }
+    ],
+    "group_owners": [],
+    "uuid": "e2dc7adc-48a9-4ea4-8122-88a9cfd342fa",
+    "project": 1,
+    "environment_feature_state": null,
+    "segment_feature_state": null,
+    "num_segment_overrides": 0,
+    "num_identity_overrides": null,
+    "is_num_identity_overrides_complete": true,
+    "is_server_key_only": false,
+    "last_modified_in_any_environment": null,
+    "last_modified_in_current_environment": null,
+    "metadata": [],
+    "code_references_counts": []
+  }
+}

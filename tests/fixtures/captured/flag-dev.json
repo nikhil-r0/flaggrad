@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:50.302178+00:00",
+    "command": "flagsmith flag get checkout_v3 -e ConfXg6L4TVgv3Fgmnum2v --json"
+  },
+  "data": {
+    "feature": "checkout_v3",
+    "type": "multivariate",
+    "description": "",
+    "enabled": true,
+    "value": "control",
+    "segment_overrides": 0,
+    "identity_overrides": 0,
+    "code_references": 0,
+    "lifecycle_stage": "new",
+    "variants": [
+      {
+        "id": 2,
+        "value": "B",
+        "weight": 50,
+        "key": "B"
+      }
+    ]
+  }
+}

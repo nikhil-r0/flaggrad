@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:42.892937+00:00",
+    "command": "flagsmith feature get protected_checkout --json"
+  },
+  "data": {
+    "id": 2,
+    "name": "protected_checkout",
+    "type": "standard",
+    "default_value": null,
+    "enabled": false
+  }
+}

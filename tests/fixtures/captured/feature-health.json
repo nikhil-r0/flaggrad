@@ -1,0 +1,8 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:52.405774+00:00",
+    "command": "flagsmith api api/v1/projects/1/feature-health/events/ --json"
+  },
+  "data": []
+}

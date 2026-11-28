@@ -1,0 +1,49 @@
+{
+  "_meta": {
+    "provenance": "captured",
+    "capturedAt": "2026-11-28T09:31:37.878242+00:00",
+    "command": "flagsmith api api/v1/environments/Qc5m7bw7NjVmdzsNnNpaF5/experiments/3/ --json"
+  },
+  "data": {
+    "id": 3,
+    "feature": {
+      "id": 3,
+      "name": "checkout_v3",
+      "type": "MULTIVARIATE",
+      "initial_value": "control",
+      "multivariate_options": [
+        {
+          "id": 2,
+          "uuid": "04e552c0-0781-429b-ad81-0f76ae7bcea5",
+          "type": "unicode",
+          "integer_value": null,
+          "string_value": "B",
+          "boolean_value": null,
+          "default_percentage_allocation": 100.0,
+          "key": "B"
+        }
+      ]
+    },
+    "name": "checkout_v3_test",
+    "hypothesis": "B wins",
+    "status": "completed",
+    "metrics": [
+      {
+        "id": 3,
+        "metric": 1,
+        "metric_name": "checkout_completed",
+        "aggregation": "occurrence",
+        "direction": "up",
+        "expected_direction": "increase",
+        "created_at": "2026-11-28T09:30:31.657608Z"
+      }
+    ],
+    "experiment_rollout": null,
+    "created_at": "2026-11-28T09:30:31.655550Z",
+    "updated_at": "2026-11-28T09:30:38.466868Z",
+    "started_at": "2026-11-28T09:30:31.979068Z",
+    "ended_at": "2026-11-28T09:30:38.243266Z",
+    "rollout_decision": "variant",
+    "rollout_variant": 2
+  }
+}
