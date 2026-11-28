@@ -72,7 +72,7 @@ function evaluateModule(
         children,
       }),
     },
-    require: () => stubFlagsmith,
+    require: () => Object.assign({ flagsmith: stubFlagsmith }, stubFlagsmith),
   };
 
   vm.runInNewContext(transpiled.outputText, sandbox, { filename: file });
