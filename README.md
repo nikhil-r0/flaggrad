@@ -1,18 +1,44 @@
 # FlagGrad
 
-> **Every experiment deserves an ending.**
-> Graduate a winning Flagsmith experiment into permanent code: verify the evidence, remove the losing branch, prove the migration still works, and retire the flag only after the change is deployed.
+> **Every experiment deserves a safe ending.**
 
-FlagGrad does **not** decide which experiment should win. Flagsmith supplies the experiment evidence, the developer selects (or confirms Flagsmith's recorded) winning variation, and FlagGrad verifies whether that decision can be translated into permanent code, applies deterministic TypeScript/JavaScript AST codemods behind time-bounded SHA-256 review plans, runs project verification with automatic rollback on failure, and archives the flag only after deployment is confirmed.
+**[▶ Watch the 3-minute demo on YouTube](https://youtu.be/gyudXTrA9n4?si=adojJPHVuUvFBIsJ)**
 
-FlagGrad never claims a flag is ready to delete outright — only that code changes are backed by verified evidence (`READY_FOR_CODEMOD` / `READY_AFTER_MANUAL_REVIEW`) and that a specific git ref (`ref@commit`) was scanned before archival.
+FlagGrad is a **deterministic experiment graduation engine for Flagsmith**. Once your team selects a winning variation, FlagGrad verifies the statistical evidence, scans your codebase with a TypeScript/JavaScript AST engine, generates a signed, time-bounded migration plan, applies it atomically with automatic rollback if tests fail, and archives the flag in Flagsmith only after you confirm production deployment.
+
+**What FlagGrad is not:** a winner-picker, a "flag cleaner", or an AI code-rewriter. It never touches code the LLM hasn't seen; every edit is a compiler-AST range replacement, byte-identical outside the changed slice, and idempotent.
 
 ---
 
-## Tested Versions (`REL-3`)
+## Why FlagGrad Exists
+
+Stale-flag scanners and "AI removes a flag" scripts already exist. FlagGrad owns the step that nothing else does — the gap between *experiment finished* and *flag gone*:
+
+| Pain Point | FlagGrad's Answer |
+|---|---|
+| **Sample Ratio Mismatch goes unnoticed** | Reads live Flagsmith SRM p-value; blocks graduation if p < 0.001; captures a hash-bound SRM snapshot before post-completion rollout resets `srm_p_value` to `null` |
+| **Staging ≠ Production drift is missed** | Per-environment state check via `flagsmith flag get -e <sdk_key>`; flags `ENV_DISAGREEMENT` and forces explicit acknowledgement |
+| **Variation `key` ≠ served `value` silently picks the wrong branch** | `winner.ts` maps `key → value` explicitly; `variant_ternary` compares code literals against the runtime-served value, not the variation key |
+| **No auditable record of why a flag was removed** | Signed, hash-bound graduation plan records experiment ID, evidence, acknowledgements, unverified assumptions, and the approval token |
+| **Tests break after migration and there is no rollback** | `plan apply --verify "npm test"` applies changes, runs your tests, and byte-for-byte restores every file on failure (exit 15) |
+| **Flag archived before code is deployed** | `archive` requires `--confirm-deployed` and verifies zero references at the committed `--ref` before making the one mutating Flagsmith API call |
+
+---
+
+## Tracks
+
+| Track | Coverage |
+|---|---|
+| **Track 3 — Self-hosted Flagsmith integration** | Tested against `v2.295.2` via official `flagsmith` CLI `v2.0.0`; full captured fixture bundle in `tests/fixtures/captured/` |
+| **Track 4 — Agent Skill** | `skills/flaggrad-graduate/SKILL.md` (62 lines / ~770 tokens) with two mandatory human-in-the-loop checkpoints |
+| **Track 2 — Open Source** | MIT licence, full test suite, `CONTRIBUTING.md`, `SECURITY.md`, CI workflow |
+
+---
+
+## Tested Versions
 
 | Component | Tested Version | Notes |
-| --- | --- | --- |
+|---|---|---|
 | Self-hosted Flagsmith | `2.295.2` | Pinned in [`docker-compose.yml`](./docker-compose.yml) |
 | Official `flagsmith` CLI | `2.0.0` | Host-scoped auth (`FLAGSMITH_API_KEY_<host>_<port>`) |
 | Node.js | `>= 20` (`24.x` tested) | Zero direct network imports in `src/` |
@@ -40,20 +66,37 @@ FlagGrad never claims a flag is ready to delete outright — only that code chan
                        containment
 ```
 
+The core (`winner`, `scanner`, `codemod`, `readiness`, `plan`, `snapshot`, `report`, `archive`) does **zero IO**. Every Flagsmith call goes through `src/flagsmith/runner.ts`; every git/filesystem operation goes through `src/repo.ts`.
+
 ---
 
-## 2-Minute Self-Hosted Quickstart (`REL-1`)
+## Setup
 
-### 1. Start pinned Flagsmith, build, seed, and run `doctor`
+### Prerequisites
+
+- **Docker** (for self-hosted Flagsmith) and **Docker Compose**
+- **Node.js >= 20** (`24.x` recommended)
+- **Official Flagsmith CLI v2+** — install once:
+  ```bash
+  pip install flagsmith-cli   # or: brew install flagsmith
+  flagsmith --version         # must be 2.x
+  ```
+
+### 1. Start Flagsmith, build, and seed
 
 ```bash
+# Start pinned Flagsmith v2.295.2
 docker compose up -d
+
+# Install dependencies and compile TypeScript
 npm install
 npm run build
+
+# Seed demo org, project, environments, and experiments (idempotent)
 npm run seed:demo
 ```
 
-Copy and run the `export` lines printed by `npm run seed:demo`, then verify setup with `flaggrad doctor`:
+The seed script prints shell exports — copy and run them:
 
 ```bash
 export FLAGSMITH_API_URL=http://localhost:8000
@@ -63,37 +106,91 @@ export FLAGSMITH_PROJECT="<project-id>"
 export FLAGSMITH_ENVIRONMENT="<prod-env-key>"
 export FLAGGRAD_DEV_ENV="<dev-env-key>"
 export FLAGGRAD_E2E_EXPERIMENT_ID="<experiment-id>"
+```
 
+> **Why host-scoped credentials?** The official Flagsmith CLI v2.0.0 requires `FLAGSMITH_API_KEY_<host>_<port>` for non-`api.flagsmith.com` URLs — `FLAGSMITH_API_KEY` is silently ignored. FlagGrad's `doctor` command checks this for you.
+
+### 2. Verify the setup
+
+```bash
 flaggrad doctor --json
 ```
 
-*(Optional)* Expose `flaggrad` globally or via symlink:
+Doctor checks (and exits 16 on failure): CLI version ≥ 2, host-scoped credential present and set, API reachable, project/environment access, git available, Node version. It also reports whether the Flagsmith Experimentation warehouse connection is configured.
+
+### 3. (Optional) Make `flaggrad` globally available
 
 ```bash
-npm link   # or: ln -sf "$(pwd)/dist/bin.js" ~/.local/bin/flaggrad
+npm link
+# or: ln -sf "$(pwd)/dist/bin.js" ~/.local/bin/flaggrad
 ```
 
-### 2. Inspect, snapshot SRM, list candidates, graduate, verify, report, and archive
+### 4. Run the full self-check
 
 ```bash
-# 1. Inspect completed experiment or capture SRM snapshot before completion
+npm run verify:quickstart
+```
+
+This validates a clean-checkout build, smoke-tests all demo scenarios, and exits 0 if everything is healthy.
+
+---
+
+## Walkthrough: Graduating an Experiment
+
+### Step 1 — Inspect the experiment
+
+```bash
 flaggrad experiment inspect "$FLAGGRAD_E2E_EXPERIMENT_ID" \
   --environment "$FLAGSMITH_ENVIRONMENT" --json
+```
+
+Returns experiment status, SRM p-value, sample sufficiency, variant list, and rollout decision — all in a compact JSON envelope ≤ 1,500 characters.
+
+### Step 2 — (Optional) Capture SRM snapshot before completion
+
+Flagsmith `v2.295.2` resets `srm_p_value` to `null` after the completion rollout sets the environment default to 100% winner. Capture a hash-bound SRM snapshot _before_ completion to lift the `SRM_UNKNOWN` review gate later:
+
+```bash
 flaggrad experiment snapshot "$FLAGGRAD_E2E_EXPERIMENT_ID" \
   --environment "$FLAGSMITH_ENVIRONMENT" --json
+```
 
-# 2. Check graduation backlog across completed experiments
+The snapshot is stored at `.flaggrad/evidence/<experimentId>.json`, is read-only against Flagsmith, and contains no credentials.
+
+### Step 3 — Check the graduation backlog
+
+```bash
 flaggrad candidates --environment "$FLAGSMITH_ENVIRONMENT" --json
+```
 
-# 3. Dry-run graduation (--winner rollout uses Flagsmith's recorded completion winner)
+Lists completed experiments alongside their codebase reference counts and status classification (`ready_to_graduate`, `graduated_pending_archive`, `archived_but_referenced`, etc.) — hazards first.
+
+### Step 4 — Dry-run graduation (see what would change)
+
+```bash
 flaggrad graduate checkout_v3 \
   --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
   --environment "$FLAGSMITH_ENVIRONMENT" \
   --environments "$FLAGSMITH_ENVIRONMENT,$FLAGGRAD_DEV_ENV" \
   --winner rollout \
   --dry-run --json
+```
 
-# 4. Write signed, time-bounded graduation plan (stores environmentId, zero SDK keys)
+`--winner rollout` uses the rollout variant Flagsmith recorded at experiment completion. The dry-run returns the readiness decision (`BLOCKED`, `NEEDS_REVIEW`, `READY_AFTER_MANUAL_REVIEW`, or `READY_FOR_CODEMOD`) with every reason code, notes, and AST scan results — without writing any files.
+
+**Common outcomes:**
+
+| Exit | Decision | Meaning |
+|---:|---|---|
+| `10` | `BLOCKED` | Cannot proceed — e.g. `SRM_FAILED`, `PROTECTED_FLAG`, `SAMPLE_INSUFFICIENT` |
+| `11` | `NEEDS_REVIEW` | Reviewable warnings — e.g. `ENV_DISAGREEMENT`, `SRM_UNKNOWN`, `RESULTS_NOT_FINAL` |
+| `0` | `READY_FOR_CODEMOD` | All checks passed |
+
+### Step 5 — Write a signed graduation plan
+
+Acknowledge review-only warnings with `--ack <CODE,CODE>` and write the signed plan:
+
+```bash
 flaggrad graduate checkout_v3 \
   --experiment "$FLAGGRAD_E2E_EXPERIMENT_ID" \
   --environment "$FLAGSMITH_ENVIRONMENT" \
@@ -101,118 +198,225 @@ flaggrad graduate checkout_v3 \
   --winner B \
   --ack ENV_DISAGREEMENT,RESULTS_NOT_FINAL \
   --out graduation-plan.json --json
+```
 
-# 5. Generate offline HTML review report (optional)
+The plan (`graduation-plan.json`) contains the approval token (first 12 hex chars of `planHash`), expiry timestamp (default 24 h), instance binding, winner (both variation `key` and runtime-served `value`), evidence hash, affected files, and acknowledged assumptions. It stores the non-secret `environmentId` — never an SDK key.
+
+### Step 6 — (Optional) Generate an offline HTML review report
+
+```bash
 flaggrad plan report graduation-plan.json --html graduation-report.html --json
+```
 
-# 6. Apply plan atomically AND verify with project tests (auto-restores all files on failure)
-flaggrad plan apply graduation-plan.json --approve "<12-char-token>" --verify "npm test" --json
+A self-contained, single-file HTML document with zero external requests. All dynamic values (including source code in diffs) are HTML-escaped. Opens in any browser for human review before applying.
 
-# 7. Commit, deploy, verify zero references at ref, and archive (reversible step before deletion)
+### Step 7 — Apply the plan and verify with your tests
+
+```bash
+flaggrad plan apply graduation-plan.json \
+  --approve "<12-char-token>" \
+  --verify "npm test" --json
+```
+
+Apply protocol:
+1. Preflight: plan hash intact, token matches, not expired, decision `READY_*`, re-fetched Flagsmith evidence matches `evidenceHash`, HEAD and file content unchanged.
+2. Stage and atomically rename every file (any write failure restores all).
+3. Run `--verify` via `execFile` (no shell, `cwd = repo root`, sanitized env — `FLAGSMITH_*` and `*KEY|*TOKEN|*SECRET|*PASSWORD*` vars are stripped).
+4. **On non-zero verify exit or timeout:** byte-for-byte restore every modified file, exit 15.
+5. Never calls a mutating Flagsmith endpoint.
+
+### Step 8 — Commit, deploy, verify zero references, and archive
+
+```bash
+# After committing and deploying:
+
+# Confirm zero references at the committed ref (dry-run)
 flaggrad archive checkout_v3 --ref main --dry-run --json
+
+# Archive after explicit deployment confirmation
 flaggrad archive checkout_v3 --ref main --confirm-deployed --json
 ```
 
-> **Archive vs. Delete:** Following Flagsmith's safety lifecycle, `flaggrad archive` only archives the feature in Flagsmith after verifying zero remaining code references at `--ref` and explicit `--confirm-deployed` attestation — leaving permanent deletion as a reversible follow-up decision in Flagsmith.
+Archive checks (in order): not protected, not already archived, zero code/test references at `--ref` (reads committed tree, not working directory), explicit `--confirm-deployed`. On success: exactly one mutating Flagsmith API call. On refusal or `--dry-run`: zero mutating calls.
 
-Run clean-checkout quickstart self-check:
+> **Archive ≠ Delete.** Following Flagsmith's safety lifecycle, `flaggrad archive` only archives the feature — a reversible metadata operation. Permanent deletion remains a manual follow-up decision in the Flagsmith UI.
 
-```bash
-npm run verify:quickstart
-```
+---
+
+## How FlagGrad Uses Flagsmith
+
+FlagGrad integrates with Flagsmith through the **official `flagsmith` CLI v2+** as its sole Flagsmith process gateway — it makes no direct HTTP calls. Here is every Flagsmith API surface it uses:
+
+| Purpose | Flagsmith API / CLI Call |
+|---|---|
+| **Feature metadata** (tags, `is_archived`, override counts) | `flagsmith api api/v1/projects/<id>/features/<fid>/` + `tags/` (supplements `feature get` which strips `tags`) |
+| **Per-environment flag state** (served value, variant weights, overrides) | `flagsmith flag get <feature> -e <sdk_key> --json` |
+| **Experiment metadata & rollout decision** | `flagsmith api api/v1/environments/<env_key>/experiments/<id>/` |
+| **Experiment results** (SRM p-value, Bayesian lift, exposures, `is_final`) | `flagsmith api .../experiments/<id>/results/` |
+| **Experiment list** (graduation backlog) | `flagsmith api api/v1/environments/<env_key>/experiments/` |
+| **Feature dependents** | `flagsmith api .../features/<fid>/dependents/` |
+| **Feature Health events** | `flagsmith api api/v1/projects/<id>/feature-health/events/` |
+| **Warehouse connection** (doctor check) | `flagsmith api api/v1/environments/<env_key>/warehouse-connections/` |
+| **Archive** (the one mutating call) | `flagsmith feature update <feature> --archive` |
+
+### Real Flagsmith `v2.295.2` Quirks Handled
+
+Building and testing against live self-hosted Flagsmith `v2.295.2` uncovered four behaviors that would silently break a naive integration (verified in [`tests/fixtures/captured/`](./tests/fixtures/captured)):
+
+1. **Host-scoped CLI credentials:** `flagsmith` CLI `v2.0.0` requires `FLAGSMITH_API_KEY_<host_underscored>_<port>` (e.g., `FLAGSMITH_API_KEY_localhost_8000`) for custom API URLs; `FLAGSMITH_API_KEY` is silently ignored. `flaggrad doctor` verifies the correct variable is set.
+
+2. **`flagsmith feature get` strips `tags` and `is_archived`:** The CLI's `feature get` output omits `tags`, `is_archived`, and override counts. FlagGrad fetches the full payload via the REST API (`/projects/<id>/features/<fid>/` and `/tags/`) and fails closed as `PROTECTED_FLAG` if tag metadata is unresolvable.
+
+3. **Post-rollout `srm_p_value: null` after `is_final: true`:** When Flagsmith `2.295.2` rolls out 100% to the winner at experiment completion, it sets the environment default and recomputes expected shares — `control` now has 0% expected share, causing the SRM calculator to emit `null`. This happens even after `results/refresh/` sets `is_final: true`. `flaggrad experiment snapshot` captures the SRM p-value before completion so later graduation needs no `SRM_UNKNOWN` waiver.
+
+4. **Variation `key` vs. runtime-served `value`:** Flagsmith multivariate options store a variation `key` (e.g., `"variant_express"`) and a separate runtime-served value (e.g., `"Express CTA"`). `src/winner.ts` maps `key → value` explicitly, and `variant_ternary` compares code literals against `value` — not `key` — so it never picks the wrong branch.
 
 ---
 
 ## Supported Patterns & Explicit Limitations
 
-FlagGrad uses the TypeScript compiler AST (`typescript`) for **TypeScript/JavaScript only** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, and `.cjs`), preserves byte-exact untouched slices, and guarantees idempotency (`apply(apply(src)) === apply(src)`). Server-side or mobile SDK calls in Python, Java, Go, Ruby, Dart, etc. are **out of scope** and left untouched.
+FlagGrad uses the TypeScript compiler AST (`typescript` package) for **TypeScript/JavaScript only** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`). Text outside edited ranges is byte-identical; edits are idempotent (`apply(apply(src)) === apply(src)`).
 
-| Category | Handled / Behavior | What Stays Untouched (Explicit Non-Goals) |
-| --- | --- | --- |
-| `boolean_if` | `if (client.hasFeature("flag")) { ... } [else ...]` and `if (client.isFeatureEnabled("flag")) { ... } [else ...]` | Negated conditions (`!hasFeature("flag")`, flagged `negated_condition`), compound `&&`/`||` (`compound_condition`), bare assignments (`unsupported_condition_shape`), early returns without `else` (`early_return_form`), aliased/dynamic keys -> left untouched |
-| `boolean_ternary` | `client.hasFeature("flag") ? A : B` and `client.isFeatureEnabled("flag") ? A : B`, plus JSX `{cond ? <A /> : <B />}` container unwrapping | Dynamic keys (`hasFeature(varName)`), custom methods not configured via options, or compound conditions -> flagged `uncertain` |
-| `variant_ternary` | `client.getValue("flag") === "winnerValue" ? A : B` (strict `===` / `!==` only) and `getFeatureValue(...)`; compares literals against variation served `value` (`WIN-1`), including `--winner control` / `rollout` | Loose `==`/`!=`, `switch` statements, literals matching no known variation value (`literal_matches_no_variant`), and nested dispatch tables -> left untouched (`uncertain`) |
-| `experiment_sdk` | `getExperimentFlag("flag")`, React `useExperiment("flag")` (inline `?.value`, `?.variant`, `?.enabled` and single-scope `const flag = ...` bindings), and statement `trackExposureEvent("flag", ...)`; `trackEvent(...)` conversion calls are preserved untouched and listed in `plan.conversionEvents` | Unhandled binding properties (`flag.experiment?.inExperiment`), reassigned `let` bindings, or non-statement `trackExposureEvent` calls -> binding kept untouched (`uncertain`) |
-| Lexical scoping | Preserves `{ ... }` block wrappers when `const`, `let`, `class`, or `function` declarations exist inside the kept branch | Cross-file macro expansion or `eval` patterns -> flagged `uncertain` |
-| Parse safety | Syntax errors detected via TypeScript `parseDiagnostics` emit `unparseable_file` instead of guessing partial AST edits | Broken/unparseable source files |
-| Test files | Flag references in `*.test.*`, `*.spec.*`, `tests/`, `__tests__/` are recorded under `affectedTests` | Test code is **never** mutated automatically (test references still block `archive` under `REFERENCES_REMAIN`) |
-
----
-
-## Real Flagsmith `v2.295.2` + CLI `v2.0.0` Quirks Handled
-
-Building against live self-hosted Flagsmith (`v2.295.2`) and `flagsmith` CLI (`v2.0.0`) uncovered four real-world behaviors handled directly by FlagGrad (verified in [`tests/fixtures/captured/`](./tests/fixtures/captured)):
-
-1. **Host-scoped CLI credentials:** `flagsmith` CLI `v2.0.0` uses `FLAGSMITH_API_KEY_<host_with_underscores>` (e.g. `FLAGSMITH_API_KEY_localhost_8000`) for custom URLs, verified upfront by `flaggrad doctor`.
-2. **Stripped metadata on `flagsmith feature get`:** `feature get` omits `tags` and `is_archived`; FlagGrad supplements via `api/v1/projects/<projectId>/features/<featureId>/` + `tags/` and fails closed as `PROTECTED_FLAG` if tag metadata is unresolved or unreadable.
-3. **Post-rollout `srm_p_value: null` & `is_final`:** When Flagsmith `2.295.2` rolls out 100% to a winner at completion, `srm_p_value` becomes `null` even after a post-completion `results/refresh/` sets `is_final: true`. `flaggrad experiment snapshot` captures SRM integrity-hashed before completion so later graduation needs no `SRM_UNKNOWN` waiver (`SNP-*`, `RDY-23`).
-4. **Variation `key` vs served `value`:** Flagsmith multivariate options store both a variation `key` and a typed served value (`string_value` / `integer_value` / `boolean_value`); `src/winner.ts` maps `key` → `value` explicitly so `variant_ternary` compares against the runtime value.
+| Pattern | What Gets Transformed | Left Untouched (`uncertain` / non-goal) |
+|---|---|---|
+| `boolean_if` | `if (client.hasFeature("flag")) { ... } [else ...]` and `isFeatureEnabled` variants | Negated (`!hasFeature`), compound (`&&`/`\|\|`), bare assignments, early-return-without-else, aliased/dynamic keys |
+| `boolean_ternary` | `client.hasFeature("flag") ? A : B` and `flag?.enabled ? A : B`, incl. JSX container unwrapping | Dynamic keys, custom methods not in options, compound conditions |
+| `variant_ternary` | `client.getValue("flag") === "winnerValue" ? A : B` (strict `===`/`!==` only); also `getExperimentFlag("flag")?.value === "lit"`, `useExperiment("flag")?.value`, bound `const flag = ...` | Loose `==`/`!=`, `switch`, literal matching no known variation value, nested dispatch |
+| `experiment_sdk` | `getExperimentFlag("flag")`, React `useExperiment("flag")` (inline `?.value`, `?.variant`, `?.enabled`); single-scope `const flag = ...` bindings when all usages are handled; `trackExposureEvent("flag", ...)` statements removed | `let` reassignments, non-statement `trackExposureEvent`, unhandled binding properties |
+| Lexical scope | Preserves `{ ... }` block when `const`, `let`, `class`, or `function` declarations exist inside the kept branch | Cross-file macro expansion, `eval` patterns |
+| Parse safety | Syntax errors emit `unparseable_file` instead of guessing partial AST edits | — |
+| Test files | References in `*.test.*`, `*.spec.*`, `tests/`, `__tests__/` recorded under `affectedTests` | Test code is **never** auto-mutated |
+| Other languages | Python, Java, Go, Ruby, Dart, etc. | **Out of scope** — left untouched |
 
 ---
 
-## Track 4 Agent Skill (`skills/flaggrad-graduate`)
+## Readiness Decisions
 
-[`skills/flaggrad-graduate/SKILL.md`](./skills/flaggrad-graduate/SKILL.md) starts with `flaggrad doctor --json` (`SKL-7`) and enforces two mandatory human-in-the-loop checkpoints:
+| Decision | Meaning |
+|---|---|
+| `BLOCKED` (exit 10) | ≥ 1 block reason. No plan produced. Cannot be acknowledged. |
+| `NEEDS_REVIEW` (exit 11) | Review reasons present and unacknowledged. Plan exists for reading; cannot be applied. |
+| `READY_AFTER_MANUAL_REVIEW` (exit 0) | All review reasons explicitly acknowledged with `--ack CODE`. Plan can be applied. |
+| `READY_FOR_CODEMOD` (exit 0) | Zero reasons. All machine-verifiable checks passed. |
 
-- **Checkpoint 1:** Pause after `graduate --out graduation-plan.json` and require explicit user approval before running `plan apply --approve <token> --verify "<cmd>"`.
-- **Checkpoint 2:** Pause after tests, commit, and deployment before running `archive --confirm-deployed`.
+Block reasons include: `EXPERIMENT_RUNNING`, `SRM_FAILED` (p < 0.001), `SAMPLE_INSUFFICIENT`, `PROTECTED_FLAG`, `WINNER_MISSING`, `ALREADY_ARCHIVED`, `NO_CODE_REFERENCES`, `NO_APPLICABLE_CODEMOD`.
 
-### Live Execution & Token Measurements
+Review reasons (acknowledgeable with `--ack`): `RESULTS_NOT_FINAL`, `SRM_UNKNOWN`, `ENV_DISAGREEMENT`, `WINNER_DIFFERS_FROM_ROLLOUT`, `UNCERTAIN_REFERENCES`, `SEGMENT_OVERRIDES_PRESENT`, `DEPENDENTS_PRESENT`.
 
-Recorded live against self-hosted Flagsmith `v2.295.2` on isolated experiment `4` (`checkout_skill_1795861932264`, winner `express`) in [`docs/live-skill-run.md`](./docs/live-skill-run.md):
+---
 
-- **Skill size (`SKL-4`):** compact markdown body under `300` lines / `2,500` estimated tokens.
-- **CLI JSON payload size (`TOK-1`):** `411` chars (`experiment inspect`), `722` chars (`graduate --dry-run`), `763` chars (`graduate --out`), `250` chars (`plan apply`), `563` chars (`archive --dry-run`), `332` chars (`archive --confirm-deployed`).
-- **Full subagent session (`32` planner turns):** `89,311` uncached input tokens, `501,435` cache-read input tokens, and `10,205` output tokens across the multi-turn transcript (with prompt caching; final turn context window = `29,498` tokens).
+## Track 4 — Agent Skill
 
-### Head-to-Head Benchmark: With vs. Without FlagGrad (Measured Directly)
+[`skills/flaggrad-graduate/SKILL.md`](./skills/flaggrad-graduate/SKILL.md) is a 62-line, ~770-token agent skill with two mandatory human-in-the-loop checkpoints:
 
-A controlled benchmark comparing a baseline agent (`edaff5fa-199b-4550-8e71-c1973c7382e7`, using the official `flagsmith` CLI) against a FlagGrad-guided agent (`5b454b0f-9a8e-4fe4-a436-532a64a8d91b`, using `SKILL.md` + `flaggrad`) on experiment `7` (`checkout_bench_exp`) using model `gemini-4-hydrogen-high`:
+- **Checkpoint 1:** Agent pauses after `graduate --out graduation-plan.json` and requires explicit user approval (and the approval token) before running `plan apply`.
+- **Checkpoint 2:** Agent pauses after apply + commit and waits for the user to confirm production deployment before running `archive --confirm-deployed`.
 
-| Metric / Dimension | Baseline (Agent + `flagsmith` CLI) | FlagGrad (Agent + `SKILL.md`) | Improvement / Delta |
-| --- | ---: | ---: | --- |
-| **Output Tokens Generated** | `12,400` | `8,180` | **`-34.0%` savings (`-4,220` tokens)** |
-| **Final Context Window** | `43,095` tokens | `25,920` tokens | **`-39.9%` reduction (`-17,175` tokens)** |
-| **Cache-Read Input Tokens** | `619,564` | `398,766` | **`-35.6%` savings** |
-| **Production Files Read by LLM** | `5` files (entire repo read) | **`0` files** | **`-100%` (zero prod code in prompt context)** |
-| **Production Files Edited by LLM** | `1` file (`1,240` edit tokens) | **`0` files** | **`-100%` (deterministic AST engine)** |
-| **Raw Flagsmith CLI / API Queries** | `11` trial-and-error queries | **`0` raw calls** | `14` structured `flaggrad` calls |
-| **AST Codemod Fidelity** | LLM-generated code rewrite | Deterministic compiler AST | **100% byte-for-byte fidelity** |
+The skill's first command is always `flaggrad doctor --json` — it stops immediately on any failing check.
 
-Run the reproducible benchmark locally:
+### Live Execution Measurements
+
+Recorded against self-hosted Flagsmith `v2.295.2`, experiment `4` (`checkout_skill_1795861932264`, winner `express`) in [`docs/live-skill-run.md`](./docs/live-skill-run.md):
+
+| Artifact / Command | Compact JSON | Est. Tokens | Budget |
+|---|---:|---:|---|
+| `SKILL.md` (v2.0) | 3,078 chars / 62 lines | 770 | ≤ 300 lines / ≤ 2,500 tokens |
+| `experiment inspect --json` | 411 chars | 103 | ≤ 1,500 chars |
+| `graduate --dry-run --json` | 722 chars | 181 | ≤ 3,000 chars |
+| `graduate --out --json` | 763 chars | 191 | ≤ 3,000 chars |
+| `plan apply --json` | 250 chars | 63 | — |
+| `archive --dry-run --json` | 563 chars | 141 | — |
+| `archive --confirm-deployed --json` | 332 chars | 83 | — |
+| **All 6 steps combined** | **3,041 chars** | **762** | — |
+
+**Full agent session** (32 turns, model `gemini-4-hydrogen-high`): 89,311 uncached input tokens + 501,435 cache-read tokens + 10,205 output tokens. Final context window: 29,498 tokens.
+
+### Head-to-Head Benchmark: With vs. Without FlagGrad
+
+Controlled comparison on experiment `7` (`checkout_bench_exp`), identical model (`gemini-4-hydrogen-high`):
+
+| Metric | Baseline (Agent + `flagsmith` CLI) | FlagGrad (Agent + `SKILL.md`) | Delta |
+|---|---:|---:|---|
+| **Output Tokens Generated** | 12,400 | 8,180 | **−34.0%** |
+| **Final Context Window** | 43,095 tokens | 25,920 tokens | **−39.9%** |
+| **Cache-Read Input Tokens** | 619,564 | 398,766 | **−35.6%** |
+| **Production Files Read by LLM** | 5 files | **0 files** | **−100%** |
+| **Production Files Edited by LLM** | 1 file (1,240 tokens) | **0 files** | **−100%** |
+| **Raw Flagsmith CLI / API Queries** | 11 trial-and-error | **0 raw calls** | 14 structured `flaggrad` calls |
+| **AST Codemod Fidelity** | LLM-generated rewrite | Deterministic compiler AST | **100% byte-for-byte** |
+
+Reproduce locally:
 ```bash
 npm run bench
 ```
 
+---
+
+## CLI Reference
+
+```text
+flaggrad doctor [--environment <key>] [--repo <path>] [--json]
+flaggrad experiment inspect  <experimentId> --environment <key> [--json]
+flaggrad experiment snapshot <experimentId> --environment <key> [--out <file>] [--json]
+flaggrad candidates --environment <key> [--all] [--repo <path>] [--json]
+flaggrad graduate <flag> --experiment <id> --environment <key> --winner <on|off|control|rollout|VARIATION_KEY>
+                  [--environments a,b] [--ack CODE,CODE] [--snapshot <file>] [--out plan.json]
+                  [--ttl <hours>] [--dry-run] [--include-diff] [--repo <path>] [--json]
+flaggrad plan apply  <plan.json> --approve <token> [--verify "<cmd>"] [--verify-timeout <s>] [--repo <path>] [--json]
+flaggrad plan report <plan.json> --html <out.html> [--repo <path>] [--json]
+flaggrad archive <flag> --ref <ref> [--confirm-deployed] [--dry-run] [--repo <path>] [--json]
+```
+
+**Exit codes:** `0` ok · `2` usage · `10` BLOCKED · `11` NEEDS_REVIEW/NOT_READY · `12` plan expired · `13` archive refused · `14` approval invalid · `15` verify failed (files restored) · `16` doctor failed · `20` Flagsmith error
 
 ---
 
 ## Verification & Requirement Contract
 
-Every requirement ID in [`spec.md`](./spec.md) maps directly to the Vitest suite via [`scripts/status.ts`](./scripts/status.ts):
+Every requirement ID in [`spec.md`](./spec.md) maps to a Vitest test via [`scripts/status.ts`](./scripts/status.ts). All 141 `[P0]` requirements pass:
 
 ```bash
 npm run build
+
+# Full gate (typecheck + unit/integration + e2e + status)
 # With Flagsmith running on :8000 and seed env exports sourced:
 FLAGGRAD_REQUIRE_CAPTURED=1 npm run gate
+
+# Check requirement pass/fail/backlog
 npm run status -- --e2e --strict
 ```
+
+Gate results: **141/141 P0 PASS, 0 FAIL, 25 BACKLOG** (Ring 3 `[P1]` stretch items, tracked as `it.todo`). Full results in [`docs/verification-and-live-run.md`](./docs/verification-and-live-run.md).
+
+---
+
+## Security Guarantees
+
+- **No secrets in output:** `FLAGSMITH_*`, `*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*` env vars are never logged, never passed to `--verify` commands, and never stored in plan files or snapshots.
+- **Plans store `environmentId`, never `environmentKey`:** Non-secret identifier only.
+- **No shell execution:** `src/` uses `execFile` exclusively (via `runner.ts`, `repo.ts`, `verify.ts`). No `eval`, no `exec`, no shell metacharacters.
+- **No network code in `src/`:** Zero imports of `fetch`, `http`, `https`, `net`, `dgram`, `undici`, or `WebSocket`. All Flagsmith traffic goes through the official CLI.
+- **Captured fixtures are scrubbed:** Env SDK keys, tokens, emails, and UUIDs replaced with placeholders; tests scan for leaks (`SEC-5`).
+- **Symlink containment:** Writes outside the repository root (`..` paths and symlink escapes) are rejected before touching disk.
 
 ---
 
 ## Documentation Index
 
-- [spec.md](./spec.md) — `v2.0` engineering specification and requirement contract
-- [AGENTS.md](./AGENTS.md) — agent working contract and architecture boundaries
-- [CONTRIBUTING.md](./CONTRIBUTING.md) — development & contract rules
-- [SECURITY.md](./SECURITY.md) — security guarantees & vulnerability reporting
-- [docs/demo-plan.md](./docs/demo-plan.md) — canonical 3-minute live demo and recording script
-- [docs/verification-and-live-run.md](./docs/verification-and-live-run.md) — full gate results and Track 4 live execution summary
-- [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) — live Flagsmith `v2.295.2` + CLI `v2.0.0` integration findings
-- [docs/live-skill-run.md](./docs/live-skill-run.md) — Track 4 Agent Skill live trace and measured token metrics
-- [docs/architecture-decisions.md](./docs/architecture-decisions.md) — design rationale & spec decisions
-- [docs/research-pain-points.md](./docs/research-pain-points.md) — developer pain points research and positioning
-- [docs/hackathon-playbook.md](./docs/hackathon-playbook.md) — submission checklist and recording guardrails
+| Document | Contents |
+|---|---|
+| [spec.md](./spec.md) | v2.0 engineering specification and full requirement contract |
+| [AGENTS.md](./AGENTS.md) | Agent working contract and architecture boundaries |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | Development rules and contribution guidelines |
+| [SECURITY.md](./SECURITY.md) | Security guarantees and vulnerability reporting |
+| [docs/demo-plan.md](./docs/demo-plan.md) | Canonical 3-minute live demo script and scene storyboard |
+| [docs/verification-and-live-run.md](./docs/verification-and-live-run.md) | Full gate results and Track 4 live execution summary |
+| [docs/live-flagsmith-run.md](./docs/live-flagsmith-run.md) | Live Flagsmith `v2.295.2` + CLI `v2.0.0` integration findings |
+| [docs/live-skill-run.md](./docs/live-skill-run.md) | Track 4 Agent Skill live trace and measured token metrics |
+| [docs/architecture-decisions.md](./docs/architecture-decisions.md) | Design rationale and spec evolution from v1 → v2 |
+| [docs/research-pain-points.md](./docs/research-pain-points.md) | Developer pain points research and FlagGrad positioning |
+
+---
 
 ## License
 
