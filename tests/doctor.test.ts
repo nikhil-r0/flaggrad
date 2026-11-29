@@ -81,30 +81,38 @@ describe("FlagGrad Doctor (DOC-*)", () => {
     const repo = createTempRepo({ "src/a.ts": "export const a = 1;\n" });
     repos.push(repo);
 
-    const emptyWhCli = new FakeFlagsmithCli({
-      warehouseConnections: { count: 0, results: [] },
-    });
-    const resEmpty = await runCliCommand(
-      ["doctor", "--environment", "Production", "--json"],
-      { flagsmith: emptyWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
-    );
-    expect(resEmpty.exitCode).toBe(0);
-    const emptyCheck = resEmpty.checks?.find(
-      (c) => c.id === "experimentation.warehouse",
-    );
-    expect(emptyCheck?.status).toBe("warn");
+    const prevKey = process.env.FLAGSMITH_API_KEY_localhost_8000;
+    process.env.FLAGSMITH_API_KEY_localhost_8000 = "mock_wh_check_key_1234";
+    try {
+      const emptyWhCli = new FakeFlagsmithCli({
+        warehouseConnections: { count: 0, results: [] },
+      });
+      const resEmpty = await runCliCommand(
+        ["doctor", "--environment", "Production", "--json"],
+        { flagsmith: emptyWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
+      );
+      expect(resEmpty.exitCode).toBe(0);
+      const emptyCheck = resEmpty.checks?.find(
+        (c) => c.id === "experimentation.warehouse",
+      );
+      expect(emptyCheck?.status).toBe("warn");
 
-    const configuredWhCli = new FakeFlagsmithCli({
-      warehouseConnections: { count: 1, results: [{ id: 1, type: "flagsmith_database" }] },
-    });
-    const resPass = await runCliCommand(
-      ["doctor", "--environment", "Production", "--json"],
-      { flagsmith: configuredWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
-    );
-    const passCheck = resPass.checks?.find(
-      (c) => c.id === "experimentation.warehouse",
-    );
-    expect(passCheck?.status).toBe("pass");
-    expect(configuredWhCli.mutatingCalls).toHaveLength(0);
+      const configuredWhCli = new FakeFlagsmithCli({
+        warehouseConnections: { count: 1, results: [{ id: 1, type: "flagsmith_database" }] },
+      });
+      const resPass = await runCliCommand(
+        ["doctor", "--environment", "Production", "--json"],
+        { flagsmith: configuredWhCli, repo: new GitRepo(repo.dir), projectId: "1" },
+      );
+      expect(resPass.exitCode).toBe(0);
+      const passCheck = resPass.checks?.find(
+        (c) => c.id === "experimentation.warehouse",
+      );
+      expect(passCheck?.status).toBe("pass");
+      expect(configuredWhCli.mutatingCalls).toHaveLength(0);
+    } finally {
+      if (prevKey === undefined) delete process.env.FLAGSMITH_API_KEY_localhost_8000;
+      else process.env.FLAGSMITH_API_KEY_localhost_8000 = prevKey;
+    }
   });
 });

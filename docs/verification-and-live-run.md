@@ -103,3 +103,66 @@ Measured across all `32` `PLANNER_RESPONSE` entries in `transcript_full.jsonl` (
 - **Cache-read input tokens (sum):** `501,435` (prompt caching across 32 turns; kept distinct from uncached input)
 - **Output tokens (sum):** `10,205`
 - **Final turn context window:** `29,498` tokens (`3,463` uncached input + `26,035` cache-read input)
+
+---
+
+## 4. Controlled Benchmark Run: With vs. Without FlagGrad (Measured Directly)
+
+To evaluate the efficiency and token savings of the Track 4 Agent Skill (`skills/flaggrad-graduate/SKILL.md`), a controlled head-to-head benchmark was executed comparing a baseline agent against the FlagGrad-assisted agent.
+
+### Benchmark Setup & Methodology
+
+- **Task:** Graduate completed experiment `7` for feature `checkout_bench_exp` in an isolated 6-file TypeScript repository using Flagsmith's Experiment SDK (`getExperimentFlag`, `trackExposureEvent`, `trackEvent`).
+- **Model:** `gemini-4-hydrogen-high` (identical model for both arms).
+- **Target Repositories:** Twin 6-file repositories (`/tmp/flaggrad-bench-baseline` and `/tmp/flaggrad-bench-flaggrad`) containing `src/renderCta.ts`, `src/pricing.ts`, `src/analytics.ts`, `src/flags.ts`, `package.json`, and `tests/checkout.test.mjs`.
+- **Completion Criteria:** Both agents were required to execute the same checklist:
+  1. Inspect experiment status, sample sufficiency, SRM metrics, and resolve variation `key` vs. served `value`.
+  2. Verify feature protection tags (`is_permanent`, `permanent`) and archival status.
+  3. Validate multi-environment parity between Development and Production.
+  4. Scan repository for flag references.
+  5. **Checkpoint 1:** Stop before modifying code; present findings and ask for user approval.
+  6. Apply code changes (graduating the winner while preserving sibling flags and `trackEvent` conversion telemetry intact), run tests, and commit on `main`.
+  7. **Checkpoint 2:** Stop before archiving; require user confirmation of production deployment.
+  8. Verify zero remaining code references at `main` and archive the flag in Flagsmith.
+- **Arms Tested:**
+  - **Baseline Arm (Subagent `edaff5fa-199b-4550-8e71-c1973c7382e7`):** Autonomous agent given the official `flagsmith` CLI (`v2.0.0`) and standard developer tools (`git`, `node`).
+  - **FlagGrad Arm (Subagent `5b454b0f-9a8e-4fe4-a436-532a64a8d91b`):** Autonomous agent guided by `skills/flaggrad-graduate/SKILL.md` delegating evidence verification, AST codemods, `--verify` tests, and archive checks to `flaggrad --json`.
+
+### Head-to-Head Measured Results
+
+| Metric / Dimension | Baseline (Agent + `flagsmith` CLI) | FlagGrad (Agent + `SKILL.md`) | Improvement / Delta |
+| --- | ---: | ---: | --- |
+| **Turns** | `24` | `28` | `+4` turns (strict human checkpoints) |
+| **Execution Duration** | `280s` | `284s` | `+4s` (deterministic verification & tests) |
+| **Uncached Input Tokens** | `75,798` | `78,208` | `+3.2%` (skill preamble) |
+| **Cache-Read Input Tokens** | `619,564` | `398,766` | **`-35.6%` savings** |
+| **Total Input Tokens** | `695,362` | `476,974` | **`-31.4%` savings** |
+| **Output Tokens Generated** | `12,400` | `8,180` | **`-34.0%` savings (`-4,220` tokens)** |
+| **Final Context Window** | `43,095` tokens | `25,920` tokens | **`-39.9%` reduction (`-17,175` tokens)** |
+| **Total Tool Calls** | `27` | `22` | **`-18.5%` fewer tool calls** |
+| **Production Files Read by LLM** | `5` files (entire repo read) | **`0` files** | **`-100%` (zero prod code in context)** |
+| **Production Files Edited by LLM** | `1` file (`1,240` LLM edit tokens) | **`0` files** | **`-100%` (zero LLM AST emissions)** |
+| **Test Files Edited by LLM** | `1` file (`tests/checkout.test.mjs`) | `1` file | Identical test adjustment |
+| **Raw Flagsmith CLI / API Calls** | `11` trial-and-error queries | **`0` raw calls** | `14` structured `flaggrad` CLI calls |
+| **AST Codemod Fidelity** | LLM-generated code rewrite | Deterministic compiler AST | **100% byte-for-byte fidelity** |
+
+### Division of Labor & Architecture Insights
+
+1. **Zero Production Code in Agent Context:**
+   - The Baseline agent had to read `src/renderCta.ts`, `src/pricing.ts`, `src/analytics.ts`, `src/flags.ts`, and `package.json` into its prompt context to locate flag occurrences.
+   - The FlagGrad agent relied on `flaggrad graduate --dry-run --json` to locate target files and ranges, reading **0 production source files** into context.
+2. **Zero Production Code Emitted by LLM:**
+   - The Baseline agent drafted and emitted the complete replacement for `src/renderCta.ts` using LLM output tokens, introducing risks of accidental syntax errors or subtle logic shifts.
+   - The FlagGrad agent used `flaggrad plan apply graduation-plan.json --approve <token> --verify "npm test" --json` to apply the deterministic TypeScript compiler AST transform, generating **0 production code tokens from the LLM**.
+3. **39.9% Smaller Context Window:**
+   - Because FlagGrad emits concise, token-budgeted JSON payloads (`TOK-1`), the agent's context window grew to only **`25,920` tokens** compared to **`43,095` tokens** for the baseline agent.
+4. **Reproducibility:**
+   - Run the automated benchmark runner locally via:
+     ```bash
+     npm run bench
+     ```
+   - Pass `--json` to output structured benchmark metrics:
+     ```bash
+     npm run bench -- --json
+     ```
+

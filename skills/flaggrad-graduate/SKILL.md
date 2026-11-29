@@ -5,7 +5,11 @@ description: Graduate a completed Flagsmith experiment into permanent code using
 
 # FlagGrad Experiment Graduation Skill
 
-Graduate a winning Flagsmith experiment safely. **All Flagsmith reads and writes must go through `flaggrad --json`.** Ordinary local dev commands (`git`, test runners) may run locally; never invoke `flagsmith feature update` directly.
+Graduate a winning Flagsmith experiment safely.
+
+**Division of labor (orchestration & human checkpoints only):**
+- **Never** manually read or edit target source files to remove flag branches, **never** parse raw Flagsmith API payloads yourself, and **never** invoke `flagsmith feature update` directly.
+- Route all Flagsmith evidence checks, AST rewrites, `--verify` test runs, and archive checks through `flaggrad --json`. Ordinary local dev commands (`git`, test runners) may run locally; only inspect a file directly if `flaggrad` reports `UNCERTAIN_REFERENCES` or a test file in `plan.affectedTests` needs manual updates after applying a plan.
 
 ## Workflow
 

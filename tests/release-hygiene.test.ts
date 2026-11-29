@@ -5,12 +5,14 @@ import { describe, expect, it } from "vitest";
 const ROOT = process.cwd();
 
 describe("Release Hygiene & Consistency (REL-*)", () => {
-  it("REL-1: verify:quickstart script exists cleanly in package.json and scripts/", () => {
+  it("REL-1: verify:quickstart and bench scripts exist cleanly in package.json and scripts/", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
       scripts?: Record<string, string>;
     };
     expect(pkg.scripts?.["verify:quickstart"]).toBe("node scripts/verify-quickstart.mjs");
     expect(fs.existsSync(path.join(ROOT, "scripts/verify-quickstart.mjs"))).toBe(true);
+    expect(pkg.scripts?.["bench"]).toBe("node scripts/run-benchmark.mjs");
+    expect(fs.existsSync(path.join(ROOT, "scripts/run-benchmark.mjs"))).toBe(true);
   });
 
   it("REL-2: required community & security repository files exist", () => {

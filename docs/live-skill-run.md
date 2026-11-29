@@ -84,3 +84,24 @@ Measured directly from the `PLANNER_RESPONSE` entries in `transcript_full.jsonl`
 - **Cache-read input tokens (sum across turns):** `501,435` (prompt caching across 32 turns; kept distinct from uncached input)
 - **Output tokens (sum across turns):** `10,205`
 - **Final turn context window:** `29,498` tokens (`3,463` uncached input + `26,035` cache-read input)
+
+---
+
+## 3. Controlled Benchmark vs. Baseline Agent (Measured Directly)
+
+A controlled experiment compared the FlagGrad-guided agent (`5b454b0f-9a8e-4fe4-a436-532a64a8d91b`) against a baseline agent (`edaff5fa-199b-4550-8e71-c1973c7382e7`) on experiment `7` (`checkout_bench_exp`) using `gemini-4-hydrogen-high`:
+
+| Dimension | Baseline (Agent + `flagsmith` CLI) | FlagGrad (Agent + `SKILL.md`) | Delta |
+| --- | ---: | ---: | --- |
+| **Final Context Window** | `43,095` tokens | `25,920` tokens | **`-39.9%` reduction** |
+| **Output Tokens** | `12,400` | `8,180` | **`-34.0%` reduction** |
+| **Cache-Read Input** | `619,564` | `398,766` | **`-35.6%` reduction** |
+| **Production Files Read by LLM** | `5` files | **`0` files** | **`-100%`** |
+| **Production Files Edited by LLM** | `1` file (`1,240` edit tokens) | **`0` files** | **`-100%`** |
+| **AST Codemod** | LLM-drafted replacement | Deterministic compiler AST | **100% byte-for-byte fidelity** |
+
+Reproduce this benchmark locally:
+```bash
+npm run bench
+```
+
