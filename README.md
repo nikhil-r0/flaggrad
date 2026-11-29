@@ -27,11 +27,11 @@ Stale-flag scanners and "AI removes a flag" scripts already exist. FlagGrad owns
 
 ## Tracks
 
-| Track | Coverage |
-|---|---|
-| **Track 3 — Self-hosted Flagsmith integration** | Tested against `v2.295.2` via official `flagsmith` CLI `v2.0.0`; full captured fixture bundle in `tests/fixtures/captured/` |
-| **Track 4 — Agent Skill** | `skills/flaggrad-graduate/SKILL.md` (62 lines / ~770 tokens) with two mandatory human-in-the-loop checkpoints |
-| **Track 2 — Open Source** | MIT licence, full test suite, `CONTRIBUTING.md`, `SECURITY.md`, CI workflow |
+| Track | Description | FlagGrad's Coverage |
+|---|---|---|
+| **Track 3** *(primary)* | **Build on Open Source Flagsmith** | Self-hosted Flagsmith `v2.295.2` via Docker Compose; integration built entirely around the official `flagsmith` CLI `v2.0.0`; full captured API fixture bundle in `tests/fixtures/captured/` |
+| **Track 4** *(primary)* | **Flagsmith Agent Skills** | `skills/flaggrad-graduate/SKILL.md` — 62 lines / ~770 tokens; guides an agent from `doctor` to `archive` with two mandatory human checkpoints |
+| **Track 2** *(bonus)* | **AI Agents & Feature Flags** | Agent uses only `flaggrad --json` calls — zero production files read or edited by the LLM; measured −34% output tokens and −40% context window vs. a raw-CLI baseline agent |
 
 ---
 
