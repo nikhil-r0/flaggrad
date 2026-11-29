@@ -31,7 +31,7 @@ Stale-flag scanners and "AI removes a flag" scripts already exist. FlagGrad owns
 |---|---|---|
 | **Track 3** *(primary)* | **Build on Open Source Flagsmith** | Self-hosted Flagsmith `v2.295.2` via Docker Compose; integration built entirely around the official `flagsmith` CLI `v2.0.0`; full captured API fixture bundle in `tests/fixtures/captured/` |
 | **Track 4** *(primary)* | **Flagsmith Agent Skills** | `skills/flaggrad-graduate/SKILL.md` — 62 lines / ~770 tokens; guides an agent from `doctor` to `archive` with two mandatory human checkpoints |
-| **Track 2** *(bonus)* | **AI Agents & Feature Flags** | Agent uses only `flaggrad --json` calls — zero production files read or edited by the LLM; measured −34% output tokens and −40% context window vs. a raw-CLI baseline agent |
+| **Track 2** *(bonus)* | **AI Agents & Feature Flags** | Agent uses only `flaggrad --json` calls — zero production files read or edited by the LLM; in the controlled benchmark (`checkout_bench_exp`), measured −34.0% output tokens and −39.9% context window vs. a raw-CLI baseline agent |
 
 ---
 
@@ -245,7 +245,7 @@ Archive checks (in order): not protected, not already archived, zero code/test r
 
 ## How FlagGrad Uses Flagsmith
 
-FlagGrad integrates with Flagsmith through the **official `flagsmith` CLI v2+** as its sole Flagsmith process gateway — it makes no direct HTTP calls. Here is every Flagsmith API surface it uses:
+FlagGrad integrates with Flagsmith exclusively through the **official `flagsmith` CLI v2+** as its sole Flagsmith process gateway — `src/` contains zero `fetch`, `http`, or `https` imports (enforced by `SEC-6`). (Only the Docker setup helper `scripts/seed-flagsmith.mjs` calls the REST API directly to seed Flagsmith.) Here is every Flagsmith CLI/API surface FlagGrad uses:
 
 | Purpose | Flagsmith API / CLI Call |
 |---|---|
@@ -265,7 +265,7 @@ Building and testing against live self-hosted Flagsmith `v2.295.2` uncovered fou
 
 1. **Host-scoped CLI credentials:** `flagsmith` CLI `v2.0.0` requires `FLAGSMITH_API_KEY_<host_underscored>_<port>` (e.g., `FLAGSMITH_API_KEY_localhost_8000`) for custom API URLs; `FLAGSMITH_API_KEY` is silently ignored. `flaggrad doctor` verifies the correct variable is set.
 
-2. **`flagsmith feature get` strips `tags` and `is_archived`:** The CLI's `feature get` output omits `tags`, `is_archived`, and override counts. FlagGrad fetches the full payload via the REST API (`/projects/<id>/features/<fid>/` and `/tags/`) and fails closed as `PROTECTED_FLAG` if tag metadata is unresolvable.
+2. **`flagsmith feature get` strips `tags` and `is_archived`:** The CLI's `feature get` output omits `tags`, `is_archived`, and override counts. FlagGrad supplements via `flagsmith api api/v1/projects/<id>/features/<fid>/` and `.../tags/` — still through the official CLI subprocess, not raw HTTP — and fails closed as `PROTECTED_FLAG` if tag metadata is unresolvable, though `feature get` should return these fields so this extra round-trip isn't needed.
 
 3. **Post-rollout `srm_p_value: null` after `is_final: true`:** When Flagsmith `2.295.2` rolls out 100% to the winner at experiment completion, it sets the environment default and recomputes expected shares — `control` now has 0% expected share, causing the SRM calculator to emit `null`. This happens even after `results/refresh/` sets `is_final: true`. `flaggrad experiment snapshot` captures the SRM p-value before completion so later graduation needs no `SRM_UNKNOWN` waiver.
 
@@ -291,6 +291,8 @@ FlagGrad uses the TypeScript compiler AST (`typescript` package) for **TypeScrip
 ---
 
 ## Readiness Decisions
+
+FlagGrad **fails closed**: whenever statistical evidence is missing, corrupted, or ambiguous (`SRM_FAILED`, `SAMPLE_INSUFFICIENT`, `PROTECTED_FLAG`, or `is_final: false`), it refuses to graduate with a typed exit code (`10` for hard blocks, `11` for review-gated warnings) rather than guessing.
 
 | Decision | Meaning |
 |---|---|
@@ -329,11 +331,11 @@ Recorded against self-hosted Flagsmith `v2.295.2`, experiment `4` (`checkout_ski
 | `archive --confirm-deployed --json` | 332 chars | 83 | — |
 | **All 6 steps combined** | **3,041 chars** | **762** | — |
 
-**Full agent session** (32 turns, model `gemini-4-hydrogen-high`): 89,311 uncached input tokens + 501,435 cache-read tokens + 10,205 output tokens. Final context window: 29,498 tokens.
+**Full demo run session** (`checkout_skill_1795861932264`, 32 turns, model `gemini-4-hydrogen-high`): 89,311 uncached input tokens + 501,435 cache-read tokens + 10,205 output tokens. Final context window: **29,498 tokens** (**−31.6%** vs. the 43,095-token baseline run).
 
 ### Head-to-Head Benchmark: With vs. Without FlagGrad
 
-Controlled comparison on experiment `7` (`checkout_bench_exp`), identical model (`gemini-4-hydrogen-high`):
+Controlled comparison on experiment `7` (`checkout_bench_exp`), identical model (`gemini-4-hydrogen-high`), compared against the baseline agent run (`43,095` final context tokens):
 
 | Metric | Baseline (Agent + `flagsmith` CLI) | FlagGrad (Agent + `SKILL.md`) | Delta |
 |---|---:|---:|---|
